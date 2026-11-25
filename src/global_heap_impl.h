@@ -686,16 +686,16 @@ void *GlobalHeap<PageSize>::mesherMain(void *arg) {
 }
 
 template <size_t PageSize>
-void GlobalHeap<PageSize>::startMesher() {
-  // (re)start after fork in a child: the parent's thread doesn't exist here
+bool GlobalHeap<PageSize>::startMesher() {
   pthread_t thread;
   if (mesh::real::pthread_create == nullptr) {
     mesh::real::init();
   }
-  if (mesh::real::pthread_create(&thread, nullptr, mesherMain, this) == 0) {
-    pthread_detach(thread);
-    _mesherPid.store(getpid(), std::memory_order_release);
+  if (mesh::real::pthread_create(&thread, nullptr, mesherMain, this) != 0) {
+    return false;
   }
+  pthread_detach(thread);
+  return true;
 }
 
 // resident pages of [ptr, ptr + pages * pageSize), per mincore (shmem page cache)

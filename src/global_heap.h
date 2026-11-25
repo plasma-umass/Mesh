@@ -706,12 +706,7 @@ public:
     // background mesher (MESH_BACKGROUND_MESH=1): never mesh inline; just make
     // sure the thread exists in this process (it isn't inherited across fork)
     if (_bgMesh.load(std::memory_order_relaxed)) {
-      if (unlikely(_mesherPid.load(std::memory_order_relaxed) != getpid())) {
-        lock_guard<mutex> passLock(_meshPassLock);
-        if (_mesherPid.load(std::memory_order_relaxed) != getpid()) {
-          startMesher();
-        }
-      }
+      ensureMesher();
       return;
     }
 
@@ -781,17 +776,36 @@ private:
   // one pass from the background mesher: one size class locked at a time
   void meshPassBackground();
   static void *mesherMain(void *arg);
-  void startMesher();
+  bool startMesher();
 
 public:
   // background meshing: a thread runs mesh passes, so application threads
   // never mesh inline (MESH_BACKGROUND_MESH=1)
-  void enableBackgroundMesh() {
-    if (!kMeshingEnabled || _bgMesh.exchange(true)) {
+  // startNow = false (library constructor): the thread starts on the first
+  // maybeMesh, outside the constructor.
+  void enableBackgroundMesh(bool startNow = true) {
+    if (!kMeshingEnabled) {
       return;
     }
-    lock_guard<mutex> passLock(_meshPassLock);
-    startMesher();
+    _bgMesh.store(true, std::memory_order_release);
+    if (startNow) {
+      ensureMesher();
+    }
+  }
+  // start the mesher in this process if it isn't running (it isn't inherited
+  // across fork).  No lock is held: pthread_create allocates (TLS) through
+  // this heap, and the heap lock includes the pass lock.
+  void ensureMesher() {
+    const pid_t me = getpid();
+    pid_t seen = _mesherPid.load(std::memory_order_acquire);
+    if (likely(seen == me)) {
+      return;
+    }
+    if (_mesherPid.compare_exchange_strong(seen, me, std::memory_order_acq_rel)) {
+      if (!startMesher()) {
+        _mesherPid.store(0, std::memory_order_release);
+      }
+    }
   }
   void disableBackgroundMeshForTesting() {
     _bgMesh.store(false, std::memory_order_release);  // the thread exits after its sleep

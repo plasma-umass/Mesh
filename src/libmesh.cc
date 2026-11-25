@@ -52,7 +52,7 @@ static __attribute__((constructor)) void libmesh_init() {
 
   char *bgMesh = getenv("MESH_BACKGROUND_MESH");
   if (bgMesh && atoi(bgMesh) > 0) {
-    dispatchByPageSize([](auto &rt) { rt.heap().enableBackgroundMesh(); });
+    dispatchByPageSize([](auto &rt) { rt.heap().enableBackgroundMesh(false); });
   }
 
   char *bgThread = getenv("MESH_BACKGROUND_THREAD");
