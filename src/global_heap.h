@@ -83,6 +83,7 @@ public:
   // mesh passes (meshAllSizeClassesLocked calls): each holds every heap
   // lock, so its duration is a pause for any thread that allocates or frees
   atomic_size_t meshPassCount;
+  atomic_size_t meshPassesBackground;  // passes run by the background mesher
   atomic_size_t meshPassTotalNs;
   atomic_size_t meshPassMaxNs;
   // meshable pairs skipped because a span's occupancy was still changing
@@ -646,6 +647,9 @@ public:
   }
 
   void lock() {
+    // the pass lock first: a fork (prepareForFork) waits for the background
+    // mesher's pass to finish, so the child never inherits a pass in flight
+    _meshPassLock.lock();
     // Acquire all locks in consistent order: size-classes -> large -> arena
     for (size_t i = 0; i < kNumBins; i++) {
       _miniheapLocks[i].lock();
@@ -661,6 +665,7 @@ public:
     for (size_t i = kNumBins; i > 0; i--) {
       _miniheapLocks[i - 1].unlock();
     }
+    _meshPassLock.unlock();
   }
 
   // PUBLIC ONLY FOR TESTING
@@ -698,6 +703,19 @@ public:
       return;
     }
 
+    // background mesher (MESH_BACKGROUND_MESH=1): never mesh inline; just make
+    // sure the thread exists in this process (it isn't inherited across fork)
+    if (_bgMesh.load(std::memory_order_relaxed)) {
+      if (unlikely(_mesherPid.load(std::memory_order_relaxed) != getpid())) {
+        lock_guard<mutex> passLock(_meshPassLock);
+        if (_mesherPid.load(std::memory_order_relaxed) != getpid()) {
+          startMesher();
+        }
+      }
+      return;
+    }
+
+    lock_guard<mutex> passLock(_meshPassLock);
     AllLocksGuard allLocks(_miniheapLocks, _largeAllocLock, _arenaLock);
 
     {
@@ -758,6 +776,37 @@ public:
 private:
   // check for meshes in all size classes -- must be called LOCKED
   void meshAllSizeClassesLocked();
+  template <typename WithClass, typename WithArena>
+  void meshPass(WithClass &&withClass, WithArena &&withArena);
+  // one pass from the background mesher: one size class locked at a time
+  void meshPassBackground();
+  static void *mesherMain(void *arg);
+  void startMesher();
+
+public:
+  // background meshing: a thread runs mesh passes, so application threads
+  // never mesh inline (MESH_BACKGROUND_MESH=1)
+  void enableBackgroundMesh() {
+    if (!kMeshingEnabled || _bgMesh.exchange(true)) {
+      return;
+    }
+    lock_guard<mutex> passLock(_meshPassLock);
+    startMesher();
+  }
+  void disableBackgroundMeshForTesting() {
+    _bgMesh.store(false, std::memory_order_release);  // the thread exits after its sleep
+  }
+  bool backgroundMesh() const {
+    return _bgMesh.load(std::memory_order_relaxed);
+  }
+  const GlobalHeapStats &stats() const {
+    return _stats;
+  }
+  void markMeshWantedForTesting() {
+    _lastMeshEffective.store(1, std::memory_order_release);
+  }
+
+private:
   // Bounds one mesh pass, and so the pause it imposes on every thread that
   // allocates or frees: no new mesh (or size class) once the deadline passes.
   struct PassBudget {
@@ -790,6 +839,10 @@ private:
 
   uint64_t _passBudgetNs{0};
   size_t _maxProbes{kDefaultMaxProbes};
+  // serializes mesh passes (inline, background, mallctl) and fork
+  mutable mutex _meshPassLock{};
+  atomic<bool> _bgMesh{false};
+  atomic<pid_t> _mesherPid{0};
   // Settledness (see kMaxMeshDeferral): per miniheap ID, 1 + its in-use
   // count when a pass last looked at it (0 = not seen yet).  Indexed like
   // _mhAllocator; touched lazily.
