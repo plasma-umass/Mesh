@@ -653,6 +653,10 @@ public:
 
   void setMeshPeriodMs(std::chrono::milliseconds period) {
     _meshPeriodMs.store(period, std::memory_order_release);
+    if (period == kZeroMs && _bgMesh.load(std::memory_order_acquire)) {
+      // meshing off: wait out a background pass in flight
+      lock_guard<mutex> passLock(_meshPassLock);
+    }
   }
 
   void lock() {
