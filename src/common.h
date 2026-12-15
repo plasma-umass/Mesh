@@ -281,6 +281,29 @@ inline constexpr int ClassForByteSize(const size_t sz) {
 
 using std::condition_variable;
 using std::function;
+
+// A non-owning reference to a callable, for callbacks invoked while the heap's
+// locks are held: unlike std::function it never allocates (an allocation
+// there can need a refill, which takes a size-class lock -- out of order).
+template <typename F>
+class FunctionRef;
+template <typename R, typename... Args>
+class FunctionRef<R(Args...)> {
+public:
+  template <typename C>
+  FunctionRef(C &callable) noexcept  // NOLINT: implicit, like std::function
+      : _obj(static_cast<void *>(&callable)), _call([](void *obj, Args... args) -> R {
+          return (*static_cast<C *>(obj))(std::forward<Args>(args)...);
+        }) {
+  }
+  R operator()(Args... args) const {
+    return _call(_obj, std::forward<Args>(args)...);
+  }
+
+private:
+  void *_obj;
+  R (*_call)(void *, Args...);
+};
 using std::lock_guard;
 using std::mt19937_64;
 using std::mutex;

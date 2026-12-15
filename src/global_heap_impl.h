@@ -394,21 +394,24 @@ size_t GlobalHeap<PageSize>::meshSizeClassLocked(size_t sizeClass, MergeSetArray
   // memset(&left, 0, sizeof(left));
   // memset(&right, 0, sizeof(right));
 
-  auto meshFound =
-      function<bool(std::pair<MiniHeapT *, MiniHeapT *> &&)>([&](std::pair<MiniHeapT *, MiniHeapT *> &&miniheaps) {
-        if (miniheaps.first->isMeshingCandidate() && miniheaps.second->isMeshingCandidate()) {
-          mergeSets[mergeSetCount] = std::move(miniheaps);
-          mergeSetCount++;
-        }
-        return mergeSetCount < mergeLimit;
-      });
+  // (lambdas held by FunctionRef: nothing here may allocate under the locks)
+  auto meshFoundFn = [&](std::pair<MiniHeapT *, MiniHeapT *> &&miniheaps) {
+    if (miniheaps.first->isMeshingCandidate() && miniheaps.second->isMeshingCandidate()) {
+      mergeSets[mergeSetCount] = std::move(miniheaps);
+      mergeSetCount++;
+    }
+    return mergeSetCount < mergeLimit;
+  };
+  FunctionRef<bool(std::pair<MiniHeapT *, MiniHeapT *> &&)> meshFound{meshFoundFn};
 
   // THP mode: a pair whose spans all lie in dense intact regions can't be
   // meshed without splitting one (see below), so let the search find each of
   // them another partner instead
   const bool protect = Super::thpEnabled() && Super::thpProtect() > 0;
-  auto canPair = function<bool(const MiniHeapT *, const MiniHeapT *)>(
-      [&](const MiniHeapT *a, const MiniHeapT *b) { return !(meshSplitsDenseRegion(a) && meshSplitsDenseRegion(b)); });
+  auto canPairFn = [&](const MiniHeapT *a, const MiniHeapT *b) {
+    return !(meshSplitsDenseRegion(a) && meshSplitsDenseRegion(b));
+  };
+  FunctionRef<bool(const MiniHeapT *, const MiniHeapT *)> canPair{canPairFn};
   method::shiftedSplitting(this->_fastPrng, &_partialFreelist[sizeClass].first, left, right, meshFound,
                            protect ? &canPair : nullptr, _maxProbes, budget.deadlineNs, _maxClassProbes);
 
@@ -687,6 +690,9 @@ void GlobalHeap<PageSize>::meshPassBackground() {
 template <size_t PageSize>
 void *GlobalHeap<PageSize>::mesherMain(void *arg) {
   auto *heap = reinterpret_cast<GlobalHeap<PageSize> *>(arg);
+  // build this thread's heap now, while no lock is held (a pass must never
+  // be the first to allocate on this thread)
+  ::free(::malloc(64));
   while (heap->_bgMesh.load(std::memory_order_acquire)) {
     auto period = heap->_meshPeriodMs.load(std::memory_order_acquire);
     if (period == kZeroMs) {
@@ -924,8 +930,8 @@ struct RightEntry {
 template <size_t PageSize>
 void ATTRIBUTE_NEVER_INLINE shiftedSplitting(
     MWC &prng, MiniHeapListEntry<PageSize> *miniheaps, SplitArray<PageSize> &left, SplitArray<PageSize> &right,
-    const function<bool(std::pair<MiniHeap<PageSize> *, MiniHeap<PageSize> *> &&)> &meshFound,
-    const function<bool(const MiniHeap<PageSize> *, const MiniHeap<PageSize> *)> *canPair, size_t probeLimit,
+    FunctionRef<bool(std::pair<MiniHeap<PageSize> *, MiniHeap<PageSize> *> &&)> meshFound,
+    const FunctionRef<bool(const MiniHeap<PageSize> *, const MiniHeap<PageSize> *)> *canPair, size_t probeLimit,
     uint64_t deadlineNs, size_t classProbeLimit) noexcept {
   if (miniheaps->empty()) {
     return;
