@@ -385,7 +385,10 @@ void GlobalHeap<PageSize>::meshLocked(MiniHeapT *dst, MiniHeapT *&src) {
 template <size_t PageSize>
 size_t GlobalHeap<PageSize>::meshSizeClassLocked(size_t sizeClass, MergeSetArray<PageSize> &mergeSets,
                                                  SplitArray<PageSize> &left, SplitArray<PageSize> &right,
-                                                 PassBudget &budget) {
+                                                 PassBudget &budget, size_t maxMerges) {
+  // pairs meshed per call: each copies and remaps a span under the class
+  // lock, so the background mesher caps them per slice
+  const size_t mergeLimit = maxMerges < kMaxMergeSets ? maxMerges : kMaxMergeSets;
   size_t mergeSetCount = 0;
   // memset(reinterpret_cast<void *>(&mergeSets), 0, sizeof(mergeSets));
   // memset(&left, 0, sizeof(left));
@@ -397,7 +400,7 @@ size_t GlobalHeap<PageSize>::meshSizeClassLocked(size_t sizeClass, MergeSetArray
           mergeSets[mergeSetCount] = std::move(miniheaps);
           mergeSetCount++;
         }
-        return mergeSetCount < kMaxMergeSets;
+        return mergeSetCount < mergeLimit;
       });
 
   // THP mode: a pair whose spans all lie in dense intact regions can't be
@@ -515,7 +518,8 @@ size_t GlobalHeap<PageSize>::meshSizeClassLocked(size_t sizeClass, MergeSetArray
 // Callers hold _meshPassLock (the pass's static arrays are shared).
 template <size_t PageSize>
 template <typename WithClass, typename WithArena>
-void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena, size_t slices) {
+void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena, size_t slices,
+                                    size_t sliceMerges) {
   // account the whole pass, including the scavenges and early returns.
   // (time::now() is CLOCK_MONOTONIC_COARSE -- scheduler-tick resolution,
   // fine for rate limiting but too coarse to time a pass.)
@@ -622,7 +626,7 @@ void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena
     // split), so a deep search never holds a lock for long
     for (size_t slice = 0; slice < slices && budget.allows(); slice++) {
       size_t found = 0;
-      withClass(sizeClass, [&] { found = meshSizeClassLocked(sizeClass, MergeSets, Left, Right, budget); });
+      withClass(sizeClass, [&] { found = meshSizeClassLocked(sizeClass, MergeSets, Left, Right, budget, sliceMerges); });
       totalMeshCount += found;
       if (found == 0) {
         break;
@@ -661,7 +665,7 @@ template <size_t PageSize>
 void GlobalHeap<PageSize>::meshAllSizeClassesLocked() {
   auto run = [](size_t, auto &&f) { f(); };
   auto runArena = [](auto &&f) { f(); };
-  meshPass(run, runArena, 1);
+  meshPass(run, runArena, 1, kMaxMergeSets);
 }
 
 template <size_t PageSize>
@@ -676,7 +680,7 @@ void GlobalHeap<PageSize>::meshPassBackground() {
     lock_guard<mutex> arenaLock(_arenaLock);
     f();
   };
-  meshPass(withClass, withArena, _classSlices);
+  meshPass(withClass, withArena, _classSlices, _sliceMerges);
   _stats.meshPassesBackground.fetch_add(1, std::memory_order_relaxed);
 }
 

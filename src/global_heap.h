@@ -148,6 +148,9 @@ public:
     if (const char *s = getenv("MESH_MAX_PROBES")) {
       _maxProbes = std::max<size_t>(1, strtoull(s, nullptr, 10));
     }
+    if (const char *s = getenv("MESH_SLICE_MERGES")) {
+      _sliceMerges = std::max<size_t>(1, strtoull(s, nullptr, 10));
+    }
     if (const char *s = getenv("MESH_CLASS_SLICES")) {
       _classSlices = std::max<size_t>(1, strtoull(s, nullptr, 10));
     }
@@ -778,7 +781,7 @@ private:
   // check for meshes in all size classes -- must be called LOCKED
   void meshAllSizeClassesLocked();
   template <typename WithClass, typename WithArena>
-  void meshPass(WithClass &&withClass, WithArena &&withArena, size_t slices);
+  void meshPass(WithClass &&withClass, WithArena &&withArena, size_t slices, size_t sliceMerges);
   // one pass from the background mesher: one size class locked at a time
   void meshPassBackground();
   static void *mesherMain(void *arg);
@@ -855,7 +858,7 @@ private:
   }
 
   size_t meshSizeClassLocked(size_t sizeClass, MergeSetArray<PageSize> &mergeSets, SplitArray<PageSize> &left,
-                             SplitArray<PageSize> &right, PassBudget &budget);
+                             SplitArray<PageSize> &right, PassBudget &budget, size_t maxMerges = kMaxMergeSets);
 
   uint64_t _passBudgetNs{0};
   size_t _maxProbes{kDefaultMaxProbes};
@@ -863,6 +866,7 @@ private:
   // background mesher: SplitMesher runs per size class per pass, each under
   // its own short hold of the class lock (MESH_CLASS_SLICES)
   size_t _classSlices{1};
+  size_t _sliceMerges{64};  // background mesher: pairs meshed per slice (MESH_SLICE_MERGES)
   // serializes mesh passes (inline, background, mallctl) and fork
   mutable mutex _meshPassLock{};
   atomic<bool> _bgMesh{false};
