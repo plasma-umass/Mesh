@@ -46,12 +46,17 @@ void scavengeBudgetImpl() {
   const size_t dirty = gheap.dirtyPageCount();
   ASSERT_GE(dirty, kMiniheaps);
 
-  // a 1 ns budget: nothing gets released, everything stays queued
+  // a 1 ns budget: everything (but at most one deadline-check interval of 16
+  // spans, if the clock hasn't ticked past the deadline at the first check --
+  // macOS's clock is coarse) stays queued
+  const size_t pagesPerSpan = dirty / kMiniheaps;
+  const size_t slack = 16 * pagesPerSpan;
   gheap.setScavengeBudgetNs(1);
   gheap.scavenge(true);
-  EXPECT_EQ(gheap.dirtyPageCount(), dirty);
+  const size_t afterFull = gheap.dirtyPageCount();
+  EXPECT_GE(afterFull + slack, dirty);
   gheap.partialScavenge();
-  EXPECT_EQ(gheap.dirtyPageCount(), dirty);
+  EXPECT_GE(gheap.dirtyPageCount() + slack, afterFull);
 
   // unbounded: all of it goes
   gheap.setScavengeBudgetNs(0);
