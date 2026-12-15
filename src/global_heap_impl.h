@@ -407,7 +407,7 @@ size_t GlobalHeap<PageSize>::meshSizeClassLocked(size_t sizeClass, MergeSetArray
   auto canPair = function<bool(const MiniHeapT *, const MiniHeapT *)>(
       [&](const MiniHeapT *a, const MiniHeapT *b) { return !(meshSplitsDenseRegion(a) && meshSplitsDenseRegion(b)); });
   method::shiftedSplitting(this->_fastPrng, &_partialFreelist[sizeClass].first, left, right, meshFound,
-                           protect ? &canPair : nullptr, _maxProbes, budget.deadlineNs);
+                           protect ? &canPair : nullptr, _maxProbes, budget.deadlineNs, _maxClassProbes);
 
   if (mergeSetCount == 0) {
     // debug("nothing to mesh.");
@@ -905,7 +905,7 @@ void ATTRIBUTE_NEVER_INLINE shiftedSplitting(
     MWC &prng, MiniHeapListEntry<PageSize> *miniheaps, SplitArray<PageSize> &left, SplitArray<PageSize> &right,
     const function<bool(std::pair<MiniHeap<PageSize> *, MiniHeap<PageSize> *> &&)> &meshFound,
     const function<bool(const MiniHeap<PageSize> *, const MiniHeap<PageSize> *)> *canPair, size_t probeLimit,
-    uint64_t deadlineNs) noexcept {
+    uint64_t deadlineNs, size_t classProbeLimit) noexcept {
   if (miniheaps->empty()) {
     return;
   }
@@ -966,7 +966,7 @@ void ATTRIBUTE_NEVER_INLINE shiftedSplitting(
       if (h2 == nullptr)
         continue;
 
-      if (unlikely(++probes >= kMaxProbesPerClass)) {
+      if (unlikely(++probes >= classProbeLimit)) {
         return;
       }
       if (unlikely(deadlineNs != 0 && (probes & 4095) == 0)) {

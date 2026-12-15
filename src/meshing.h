@@ -58,7 +58,7 @@ void shiftedSplitting(
     MWC &prng, MiniHeapListEntry<PageSize> *miniheaps, SplitArray<PageSize> &left, SplitArray<PageSize> &right,
     const function<bool(std::pair<MiniHeap<PageSize> *, MiniHeap<PageSize> *> &&)> &meshFound,
     const function<bool(const MiniHeap<PageSize> *, const MiniHeap<PageSize> *)> *canPair = nullptr,
-    size_t probeLimit = kDefaultMaxProbes, uint64_t deadlineNs = 0) noexcept;
+    size_t probeLimit = kDefaultMaxProbes, uint64_t deadlineNs = 0, size_t classProbeLimit = kMaxProbesPerClass) noexcept;
 }  // namespace method
 }  // namespace mesh
 

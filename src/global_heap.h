@@ -148,6 +148,9 @@ public:
     if (const char *s = getenv("MESH_MAX_PROBES")) {
       _maxProbes = std::max<size_t>(1, strtoull(s, nullptr, 10));
     }
+    if (const char *s = getenv("MESH_MAX_CLASS_PROBES")) {
+      _maxClassProbes = std::max<size_t>(1, strtoull(s, nullptr, 10));
+    }
     Super::setScavengeBudgetNs(budgetNs("MESH_SCAVENGE_BUDGET_MS", kScavengeBudget));
   }
 
@@ -853,6 +856,7 @@ private:
 
   uint64_t _passBudgetNs{0};
   size_t _maxProbes{kDefaultMaxProbes};
+  size_t _maxClassProbes{kMaxProbesPerClass};
   // serializes mesh passes (inline, background, mallctl) and fork
   mutable mutex _meshPassLock{};
   atomic<bool> _bgMesh{false};
