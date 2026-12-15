@@ -264,6 +264,7 @@ int GlobalHeap<PageSize>::mallctl(const char *name, void *oldp, size_t *oldlenp,
   } else if (strcmp(name, "mesh.compact") == 0) {
     // Acquire all locks for meshing, then release for scavenge
     {
+      lock_guard<mutex> passLock(_meshPassLock);
       AllLocksGuard allLocks(_miniheapLocks, _largeAllocLock, _arenaLock);
       meshAllSizeClassesLocked();
     }
@@ -507,8 +508,14 @@ size_t GlobalHeap<PageSize>::meshSizeClassLocked(size_t sizeClass, MergeSetArray
   return meshCount;
 }
 
+// One mesh pass.  `withClass(c, f)` runs f holding size class c's lock and the
+// arena lock; `withArena(f)` runs f holding the arena lock.  Inline passes
+// already hold every lock and pass no-op wrappers; the background mesher locks
+// one size class at a time, so other classes stay usable during a pass.
+// Callers hold _meshPassLock (the pass's static arrays are shared).
 template <size_t PageSize>
-void GlobalHeap<PageSize>::meshAllSizeClassesLocked() {
+template <typename WithClass, typename WithArena>
+void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena) {
   // account the whole pass, including the scavenges and early returns.
   // (time::now() is CLOCK_MONOTONIC_COARSE -- scheduler-tick resolution,
   // fine for rate limiting but too coarse to time a pass.)
@@ -560,37 +567,42 @@ void GlobalHeap<PageSize>::meshAllSizeClassesLocked() {
           .count());
 
   // frees during the pass must not trigger scavenges of their own
-  Super::setInMeshPass(true);
+  withArena([&] { Super::setInMeshPass(true); });
   struct PassEnd {
     GlobalHeap &heap;
+    WithArena &withArena;
     ~PassEnd() {
-      heap.Super::setInMeshPass(false);
+      withArena([&] { heap.Super::setInMeshPass(false); });
     }
-  } passEnd{*this};
+  } passEnd{*this, withArena};
 
   // Free empty miniheaps first, on every pass -- including passes that will
   // not mesh because meshing is ineffective or at the mesh cap.  (Returning
   // before this used to strand empty spans once the cap was reached.)
   for (size_t sizeClass = 0; sizeClass < kNumBins; sizeClass++) {
-    drainPendingPartialLocked(sizeClass);
-    flushBinLocked(sizeClass);
+    withClass(sizeClass, [&] {
+      drainPendingPartialLocked(sizeClass);
+      flushBinLocked(sizeClass);
+    });
   }
 
   // release those pages, and reset freed meshed spans to the identity
   // mapping, which also returns their VMAs under the cap
-  Super::scavenge(true);
+  withArena([&] { Super::scavenge(true); });
 
   if (!_lastMeshEffective.load(std::memory_order::memory_order_acquire)) {
     return;
   }
 
-  if (Super::aboveMeshThreshold()) {
+  bool above = false;
+  withArena([&] { above = Super::aboveMeshThreshold(); });
+  if (above) {
     return;
   }
 
   lock_guard<EpochLock> epochLock(_meshEpoch);
 
-  Super::beginMeshPass();
+  withArena([&] { Super::beginMeshPass(); });
 
   // Meshing stops once the pass budget runs out; the next pass resumes at
   // the size class we stopped in.  Besides bounding the pause, pacing keeps
@@ -604,12 +616,13 @@ void GlobalHeap<PageSize>::meshAllSizeClassesLocked() {
   const size_t first = _nextMeshSizeClass;
   size_t visited = 0;
   for (; visited < kNumBins && budget.allows(); visited++) {
-    totalMeshCount += meshSizeClassLocked((first + visited) % kNumBins, MergeSets, Left, Right, budget);
+    const size_t sizeClass = (first + visited) % kNumBins;
+    withClass(sizeClass, [&] { totalMeshCount += meshSizeClassLocked(sizeClass, MergeSets, Left, Right, budget); });
   }
   // a class cut off mid-way is redone first
   _nextMeshSizeClass = (first + (budget.exhausted && visited > 0 ? visited - 1 : visited)) % kNumBins;
 
-  Super::endMeshPass();
+  withArena([&] { Super::endMeshPass(); });
 
   madvise(&Left, sizeof(Left), MADV_DONTNEED);
   madvise(&Right, sizeof(Right), MADV_DONTNEED);
@@ -622,9 +635,67 @@ void GlobalHeap<PageSize>::meshAllSizeClassesLocked() {
   _lastMeshEffective = totalMeshCount > 256 || budget.exhausted || deferredAny;
   _stats.meshCount += totalMeshCount;
 
-  Super::scavenge(true);
+  withArena([&] { Super::scavenge(true); });
 
   _lastMesh.store(time::now(), std::memory_order_release);
+}
+
+template <size_t PageSize>
+void GlobalHeap<PageSize>::meshAllSizeClassesLocked() {
+  auto run = [](size_t, auto &&f) { f(); };
+  auto runArena = [](auto &&f) { f(); };
+  meshPass(run, runArena);
+}
+
+template <size_t PageSize>
+void GlobalHeap<PageSize>::meshPassBackground() {
+  lock_guard<mutex> passLock(_meshPassLock);
+  auto withClass = [this](size_t c, auto &&f) {
+    lock_guard<mutex> classLock(_miniheapLocks[c]);
+    lock_guard<mutex> arenaLock(_arenaLock);
+    f();
+  };
+  auto withArena = [this](auto &&f) {
+    lock_guard<mutex> arenaLock(_arenaLock);
+    f();
+  };
+  meshPass(withClass, withArena);
+  _stats.meshPassesBackground.fetch_add(1, std::memory_order_relaxed);
+}
+
+template <size_t PageSize>
+void *GlobalHeap<PageSize>::mesherMain(void *arg) {
+  auto *heap = reinterpret_cast<GlobalHeap<PageSize> *>(arg);
+  while (heap->_bgMesh.load(std::memory_order_acquire)) {
+    auto period = heap->_meshPeriodMs.load(std::memory_order_acquire);
+    if (period == kZeroMs) {
+      period = std::chrono::milliseconds{100};
+    }
+    struct timespec ts{static_cast<time_t>(period.count() / 1000), static_cast<long>((period.count() % 1000) * 1000000)};
+    nanosleep(&ts, nullptr);
+    if (heap->_meshPeriodMs.load(std::memory_order_acquire) == kZeroMs || heap->_meshPeriod == 0) {
+      continue;  // meshing disabled
+    }
+    if (!heap->_lastMeshEffective.load(std::memory_order_acquire)) {
+      continue;  // nothing freed since an ineffective pass
+    }
+    heap->meshPassBackground();
+    heap->_lastMesh.store(time::now(), std::memory_order_release);
+  }
+  return nullptr;
+}
+
+template <size_t PageSize>
+bool GlobalHeap<PageSize>::startMesher() {
+  pthread_t thread;
+  if (mesh::real::pthread_create == nullptr) {
+    mesh::real::init();
+  }
+  if (mesh::real::pthread_create(&thread, nullptr, mesherMain, this) != 0) {
+    return false;
+  }
+  pthread_detach(thread);
+  return true;
 }
 
 // resident pages of [ptr, ptr + pages * pageSize), per mincore (shmem page cache)
@@ -743,6 +814,9 @@ void GlobalHeap<PageSize>::dumpStats(int level, bool beDetailed) const {
   debug("Mesh passes:        %zu (total %.1f ms, max %.2f ms; %zu pairs deferred until settled)\n",
         (size_t)_stats.meshPassCount, _stats.meshPassTotalNs / 1e6, _stats.meshPassMaxNs / 1e6,
         (size_t)_stats.meshPairsDeferred);
+  if (backgroundMesh()) {
+    debug("Background mesher:  %zu passes (one size class locked at a time)\n", (size_t)_stats.meshPassesBackground);
+  }
   if (Super::thpEnabled()) {
     const auto th = Super::thpStats();
     long pmdKiB = -1;  // the kernel's view: arena memory mapped by huge pages

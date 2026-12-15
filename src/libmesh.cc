@@ -50,6 +50,11 @@ static __attribute__((constructor)) void libmesh_init() {
     dispatchByPageSize([period](auto &rt) { rt.setMeshPeriodMs(std::chrono::milliseconds{period}); });
   }
 
+  char *bgMesh = getenv("MESH_BACKGROUND_MESH");
+  if (bgMesh && atoi(bgMesh) > 0) {
+    dispatchByPageSize([](auto &rt) { rt.heap().enableBackgroundMesh(false); });
+  }
+
   char *bgThread = getenv("MESH_BACKGROUND_THREAD");
   if (!bgThread)
     return;
