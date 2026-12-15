@@ -627,6 +627,13 @@ void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena
       if (found == 0) {
         break;
       }
+      // std::mutex doesn't hand off on unlock: without a pause the mesher
+      // would retake the class lock at once and starve a waiting allocator
+      // for the whole run of slices.  100 us lets waiters in.
+      if (slice + 1 < slices) {
+        struct timespec ts{0, 100000};
+        nanosleep(&ts, nullptr);
+      }
     }
   }
   // a class cut off mid-way is redone first
