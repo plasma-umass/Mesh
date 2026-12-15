@@ -515,7 +515,7 @@ size_t GlobalHeap<PageSize>::meshSizeClassLocked(size_t sizeClass, MergeSetArray
 // Callers hold _meshPassLock (the pass's static arrays are shared).
 template <size_t PageSize>
 template <typename WithClass, typename WithArena>
-void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena) {
+void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena, size_t slices) {
   // account the whole pass, including the scavenges and early returns.
   // (time::now() is CLOCK_MONOTONIC_COARSE -- scheduler-tick resolution,
   // fine for rate limiting but too coarse to time a pass.)
@@ -617,7 +617,17 @@ void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena
   size_t visited = 0;
   for (; visited < kNumBins && budget.allows(); visited++) {
     const size_t sizeClass = (first + visited) % kNumBins;
-    withClass(sizeClass, [&] { totalMeshCount += meshSizeClassLocked(sizeClass, MergeSets, Left, Right, budget); });
+    // the background mesher searches a class in slices, releasing the class
+    // lock between them (each slice is one capped SplitMesher run on a fresh
+    // split), so a deep search never holds a lock for long
+    for (size_t slice = 0; slice < slices && budget.allows(); slice++) {
+      size_t found = 0;
+      withClass(sizeClass, [&] { found = meshSizeClassLocked(sizeClass, MergeSets, Left, Right, budget); });
+      totalMeshCount += found;
+      if (found == 0) {
+        break;
+      }
+    }
   }
   // a class cut off mid-way is redone first
   _nextMeshSizeClass = (first + (budget.exhausted && visited > 0 ? visited - 1 : visited)) % kNumBins;
@@ -644,7 +654,7 @@ template <size_t PageSize>
 void GlobalHeap<PageSize>::meshAllSizeClassesLocked() {
   auto run = [](size_t, auto &&f) { f(); };
   auto runArena = [](auto &&f) { f(); };
-  meshPass(run, runArena);
+  meshPass(run, runArena, 1);
 }
 
 template <size_t PageSize>
@@ -659,7 +669,7 @@ void GlobalHeap<PageSize>::meshPassBackground() {
     lock_guard<mutex> arenaLock(_arenaLock);
     f();
   };
-  meshPass(withClass, withArena);
+  meshPass(withClass, withArena, _classSlices);
   _stats.meshPassesBackground.fetch_add(1, std::memory_order_relaxed);
 }
 
