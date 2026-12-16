@@ -402,7 +402,10 @@ public:
 
   // protected:
   // public for testing
-  void scavenge(bool force);
+  static constexpr size_t kLargeWarmPages = kLargeWarmBytes / PageSize;
+  // keepWarm: leave up to kLargeWarmPages of the newest large dirty spans
+  // resident (automatic scavenges); explicit ones release everything
+  void scavenge(bool force, bool keepWarm = false);
   // like a scavenge, but we only MADV_FREE
   void partialScavenge();
 
@@ -410,6 +413,16 @@ public:
   // savings) at any point in time.
   inline size_t meshedPageHighWaterMark() const {
     return _meshedPageCountHWM;
+  }
+
+  inline size_t pagesFromDirty() const {
+    return _pagesFromDirty;
+  }
+  inline size_t pagesFromClean() const {
+    return _pagesFromClean;
+  }
+  inline size_t pagesReleased() const {
+    return _pagesReleased;
   }
 
   inline size_t RSSAtHighWaterMark() const {
@@ -472,7 +485,8 @@ private:
         madvise(ptrFromOffset(span.offset), static_cast<size_t>(span.length) << kPageShift, MADV_DONTDUMP);
       }
       d_assert(span.length > 0);
-      _dirty[zoneOf(span.offset)][span.spanClass()].push_back(span);
+      const Span merged = coalesceDirty(span);
+      _dirty[zoneOf(merged.offset)][merged.spanClass()].push_back(merged);
       _dirtyPageCount += span.length;
 
       const size_t maxDirtyPageThreshold = (kMaxDirtyPageThreshold * kPageSize4K) / PageSize;
@@ -485,7 +499,7 @@ private:
           _lastFreeScavenge = now;
           // do a full scavenge with a probability 1/10
           if (_fastPrng.inRange(0, 9) == 9) {
-            scavenge(true);
+            scavenge(true, true);
           } else {
             partialScavenge();
           }
@@ -495,6 +509,32 @@ private:
       // delay restoring the identity mapping
       _toReset.push_back(span);
     }
+  }
+
+  // A large dirty span absorbs adjacent large dirty spans of its zone (the
+  // last bin holds few spans, so the scan is cheap), so later large requests
+  // find a span that fits instead of faulting in fresh pages.  Returns the
+  // merged span.
+  Span coalesceDirty(Span span) {
+    const int zone = zoneOf(span.offset);
+    if (span.spanClass() == kSpanClassCount - 1) {
+      auto &bin = _dirty[zone][kSpanClassCount - 1];
+      bool merged = true;
+      while (merged) {
+        merged = false;
+        for (size_t j = 0; j < bin.size(); j++) {
+          const Span other = bin[j];
+          if (other.offset + other.length == span.offset || span.offset + span.length == other.offset) {
+            span = Span(std::min(span.offset, other.offset), span.length + other.length);
+            bin[j] = bin.back();
+            bin.pop_back();
+            merged = true;
+            break;
+          }
+        }
+      }
+    }
+    return span;
   }
 
   int openShmSpanFile(size_t sz);
@@ -726,6 +766,10 @@ private:
       kArenaSize / PageSize,
       reinterpret_cast<char *>(OneWayMmapHeap().malloc(bitmap::representationSize(kArenaSize / PageSize))), false};
   size_t _vmaBoundaryCount{0};
+  // page sources and releases (MALLOCSTATS)
+  size_t _pagesFromDirty{0};
+  size_t _pagesFromClean{0};
+  size_t _pagesReleased{0};
   // THP mode: pages remapped (meshed, or reset to identity) at some point.
   // A MAP_FIXED remap makes a fresh VMA without MADV_HUGEPAGE; we leave it
   // that way, so the kernel never collapses (and refills) memory meshing
@@ -896,17 +940,22 @@ bool MeshableArena<PageSize>::findPagesInner(internal::vector<Span> freeSpans[kS
 
   size_t oldLen = spanList.size();
 
-  if (i == kSpanClassCount - 1 && spanList.back().length < pageCount) {
-    for (size_t j = 0; j < spanList.size() - 1; j++) {
-      if (spanList[j].length >= pageCount) {
-        std::swap(spanList[j], spanList.back());
-        break;
+  if (i == kSpanClassCount - 1) {
+    // the last bin holds every large span: best fit (the smallest that fits),
+    // so big free spans stay available for big requests
+    size_t best = spanList.size();
+    for (size_t j = 0; j < spanList.size(); j++) {
+      if (spanList[j].length >= pageCount && (best == spanList.size() || spanList[j].length < spanList[best].length)) {
+        best = j;
+        if (spanList[j].length == pageCount) {
+          break;
+        }
       }
     }
-
-    if (spanList.back().length < pageCount) {
+    if (best == spanList.size()) {
       return false;
     }
+    std::swap(spanList[best], spanList.back());
   }
 
   Span span = spanList.back();
@@ -966,6 +1015,12 @@ Span MeshableArena<PageSize>::reservePages(const size_t pageCount, const size_t 
 
   d_assert(!result.empty());
   d_assert(flags != internal::PageType::Unknown);
+  // reused (already resident) vs clean (faults on first touch)
+  if (flags == internal::PageType::Dirty) {
+    _pagesFromDirty += result.length;
+  } else {
+    _pagesFromClean += result.length;
+  }
 
   if (unlikely(pageAlignment > 1 && ((ptrvalFromOffset(result.offset) >> kPageShift) % pageAlignment != 0))) {
     freeSpan(result, flags);
@@ -1066,16 +1121,25 @@ void MeshableArena<PageSize>::free(void *ptr, size_t sz, internal::PageType type
 template <size_t PageSize>
 void MeshableArena<PageSize>::partialScavenge() {
   // release dirty spans until the scavenge budget runs out; the rest stay
-  // dirty for the next call
+  // dirty for the next call.  Up to kLargeWarmPages of the newest large spans
+  // stay resident: a warm pool, so large allocations reuse memory instead of
+  // faulting fresh pages in (and releasing them again) on every cycle.
   const uint64_t deadline = scavengeDeadlineNs();
   size_t keptPages = 0;
+  size_t warm = kLargeWarmPages;
   for (int z = 0; z < kThpZones; z++) {
     for (size_t i = 0; i < kSpanClassCount; i++) {
       internal::vector<Span> kept{};
-      for (size_t j = 0; j < _dirty[z][i].size(); j++) {
-        const Span span = _dirty[z][i][j];
+      auto &bin = _dirty[z][i];
+      for (size_t jj = bin.size(); jj > 0; jj--) {
+        const size_t j = jj - 1;
+        const Span span = bin[j];
+        const bool keepWarmSpan = i == kSpanClassCount - 1 && span.length <= warm;
         // once over budget keep everything else; check the clock every 16 spans
-        if (keptPages != 0 || ((j & 15) == 0 && pastDeadline(deadline))) {
+        if (keepWarmSpan || keptPages != 0 || ((j & 15) == 0 && pastDeadline(deadline))) {
+          if (keepWarmSpan) {
+            warm -= span.length;
+          }
           kept.push_back(span);
           keptPages += span.length;
           continue;
@@ -1086,7 +1150,8 @@ void MeshableArena<PageSize>::partialScavenge() {
         freePhys(ptr, sz);
         _clean[z][span.spanClass()].push_back(span);
       }
-      _dirty[z][i] = std::move(kept);
+      std::reverse(kept.begin(), kept.end());
+      bin = std::move(kept);
     }
   }
 
@@ -1094,7 +1159,7 @@ void MeshableArena<PageSize>::partialScavenge() {
 }
 
 template <size_t PageSize>
-void MeshableArena<PageSize>::scavenge(bool force) {
+void MeshableArena<PageSize>::scavenge(bool force, bool keepWarm) {
   const size_t minDirtyPageThreshold = (kMinDirtyPageThreshold * kPageSize4K) / PageSize;
 
   if (!force && _dirtyPageCount < minDirtyPageThreshold) {
@@ -1139,12 +1204,20 @@ void MeshableArena<PageSize>::scavenge(bool force) {
   }
 
   size_t keptPages = 0;
+  size_t warm = keepWarm ? kLargeWarmPages : 0;
   for (int z = 0; z < kThpZones; z++) {
     for (size_t i = 0; i < kSpanClassCount; i++) {
       internal::vector<Span> kept{};
-      for (size_t j = 0; j < _dirty[z][i].size(); j++) {
-        const Span span = _dirty[z][i][j];
-        if (keptPages != 0 || ((j & 15) == 0 && pastDeadline(deadline))) {
+      auto &bin = _dirty[z][i];
+      // newest first (the end of the bin), so the warm pool keeps recent spans
+      for (size_t jj = bin.size(); jj > 0; jj--) {
+        const size_t j = jj - 1;
+        const Span span = bin[j];
+        const bool keepWarmSpan = i == kSpanClassCount - 1 && span.length <= warm;
+        if (keepWarmSpan || keptPages != 0 || ((j & 15) == 0 && pastDeadline(deadline))) {
+          if (keepWarmSpan) {
+            warm -= span.length;
+          }
           kept.push_back(span);
           keptPages += span.length;
           continue;
@@ -1155,7 +1228,8 @@ void MeshableArena<PageSize>::scavenge(bool force) {
         freePhys(ptr, sz);
         markPages(span);
       }
-      _dirty[z][i] = std::move(kept);
+      std::reverse(kept.begin(), kept.end());
+      bin = std::move(kept);
     }
   }
 
@@ -1207,6 +1281,7 @@ template <size_t PageSize>
 void MeshableArena<PageSize>::freePhys(void *ptr, size_t sz) {
   d_assert(contains(ptr));
   d_assert(sz > 0);
+  _pagesReleased += sz >> kPageShift;
   markRegionsSplit(offsetFor(ptr), sz >> kPageShift);
 
   d_assert(sz / CPUInfo::PageSize > 0);

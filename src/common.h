@@ -205,6 +205,9 @@ static constexpr size_t kSliceProbes = 1 << 16;
 // - On 16KB systems: kMaxDirtyPageThreshold = 16384 pages * 16KB = 256 MB
 static constexpr size_t kMaxDirtyPageThreshold = 1 << 14;  // 16384 pages
 static constexpr size_t kMinDirtyPageThreshold = 32;       // 32 pages
+// freed large spans kept resident by automatic scavenges (a warm pool, so
+// large allocations reuse memory instead of faulting fresh pages in): 32 MiB
+static constexpr size_t kLargeWarmBytes = 32 << 20;
 
 static constexpr uint32_t kSpanClassCount = 256;
 

@@ -595,7 +595,7 @@ void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena
 
   // release those pages, and reset freed meshed spans to the identity
   // mapping, which also returns their VMAs under the cap
-  withArena([&] { Super::scavenge(true); });
+  withArena([&] { Super::scavenge(true, true); });
 
   if (!_lastMeshEffective.load(std::memory_order::memory_order_acquire)) {
     return;
@@ -659,7 +659,7 @@ void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena
   _lastMeshEffective = totalMeshCount > 256 || budget.exhausted || deferredAny;
   _stats.meshCount += totalMeshCount;
 
-  withArena([&] { Super::scavenge(true); });
+  withArena([&] { Super::scavenge(true, true); });
 
   _lastMesh.store(time::now(), std::memory_order_release);
 }
@@ -865,6 +865,9 @@ void GlobalHeap<PageSize>::dumpStats(int level, bool beDetailed) const {
     debug("Arena VMAs:         %zu (limit %zu of vm.max_map_count %zu)\n", Super::arenaVmaCount(),
           Super::arenaVmaLimit(), Super::maxMapCount());
   }
+  debug("Pages reused/new:   %.1f / %.1f MiB (dirty / clean); released %.1f MiB\n",
+        Super::pagesFromDirty() * (double)PageSize / 1048576, Super::pagesFromClean() * (double)PageSize / 1048576,
+        Super::pagesReleased() * (double)PageSize / 1048576);
   debug("Meshed MB (total):  %.1f\n", (size_t)_stats.meshCount * (double)PageSize / 1024.0 / 1024.0);
   debug("Meshed pages HWM:   %zu\n", meshedPageHWM);
   debug("Meshed MB HWM:      %.1f\n", meshedPageHWM * (double)PageSize / 1024.0 / 1024.0);
