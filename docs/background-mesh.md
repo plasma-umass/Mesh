@@ -1,7 +1,8 @@
 # Background meshing
 
-`MESH_BACKGROUND_MESH=1` runs mesh passes on a dedicated thread instead of
-inline on an application thread.
+Mesh runs mesh passes on a dedicated thread instead of inline on an
+application thread.  This is the default; `MESH_BACKGROUND_MESH=0` turns it
+off.  If the thread can't be created (a sandbox, say), Mesh meshes inline.
 
 ## Before
 
@@ -89,8 +90,22 @@ under one lock hold.  A 64-merge cap that also applied with a single slice
 crippled the default mesher (about 1,000 meshes per run instead of about 24,000);
 the limits now apply only when slicing.
 
-## Not yet
+## On by default
 
-- **On by default.**  It's opt-in here.
+mimalloc-bench (17 workloads, 8 threads, EC2, 3 interleaved repetitions): the
+background mesher matches inline meshing everywhere.  No failures in 153 runs.
+
+| | glibc | Mesh, inline | Mesh, background |
+|---|---|---|---|
+| larson (ops/s) | 63.6M | 35.0M | 34.5M |
+| xmalloc (frees/s) | 22.2M | 39.1M | 38.5M |
+| glibc-thread (iterations) | 230M | 244M | 242M |
+| rptest (memory ops/CPU-s) | 1.42M | 2.72M | 2.74M |
+| malloc-large (s) | 5.5 | 18.3 | 18.3 |
+| mstress peak RSS (MiB) | 237 | 176 | 173 |
+
+The remaining 11 workloads are within 1–2% between inline and background.
+
+## Not yet
 - **Deeper probe search.**  With passes off the request path, the pass budget
   and `MESH_MAX_PROBES` can grow (see `docs/probe-limit.md`); not yet measured.

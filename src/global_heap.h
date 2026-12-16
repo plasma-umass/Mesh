@@ -822,7 +822,10 @@ public:
     }
     if (_mesherPid.compare_exchange_strong(seen, me, std::memory_order_acq_rel)) {
       if (!startMesher()) {
+        // no thread (e.g. a sandbox forbids it): mesh inline instead
         _mesherPid.store(0, std::memory_order_release);
+        _bgMesh.store(false, std::memory_order_release);
+        debug("mesh: couldn't start the background mesher; meshing inline\n");
       }
     }
   }
