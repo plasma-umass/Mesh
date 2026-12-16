@@ -82,6 +82,7 @@ void GlobalHeap<PageSize>::freeFor(MiniHeapT *mh, void *ptr, size_t startEpoch) 
     // Lock ordering: large alloc lock -> arena lock
     lock_guard<mutex> lock(_largeAllocLock);
     lock_guard<mutex> arenaLock(_arenaLock);
+    Super::noteLargeLive(-static_cast<ssize_t>(mh->spanSize() / getPageSize()));
     freeMiniheapLocked(mh, false);
     return;
   }

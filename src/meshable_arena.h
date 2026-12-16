@@ -403,6 +403,18 @@ public:
   // protected:
   // public for testing
   static constexpr size_t kLargeWarmPages = kLargeWarmBytes / PageSize;
+  static constexpr size_t kLargeWarmMaxPages = (size_t{1} << 30) / PageSize;
+  // the warm pool's size: as many pages as live large allocations hold, at
+  // least kLargeWarmBytes and at most 1 GiB.  (glibc keeps freed memory in its
+  // heap; a fixed 32 MiB pool left malloc-large faulting half its pages, half
+  // the live size still 15%.  Equal to it, malloc-large matches glibc's peak.)
+  inline size_t largeWarmPages() const {
+    return std::min(kLargeWarmMaxPages, std::max(kLargeWarmPages, _largeLivePages));
+  }
+  // called with the arena lock held
+  inline void noteLargeLive(ssize_t pages) {
+    _largeLivePages = static_cast<size_t>(static_cast<ssize_t>(_largeLivePages) + pages);
+  }
   // keepWarm: leave up to kLargeWarmPages of the newest large dirty spans
   // resident (automatic scavenges); explicit ones release everything
   void scavenge(bool force, bool keepWarm = false);
@@ -493,7 +505,7 @@ private:
 
       // (a mesh pass scavenges on its own; and since scavenges are time
       // budgeted, don't let a run of frees chain them back to back)
-      if (_dirtyPageCount > maxDirtyPageThreshold && !_inMeshPass) {
+      if (_dirtyPageCount > maxDirtyPageThreshold + largeWarmPages() && !_inMeshPass) {
         const auto now = time::now();
         if (now - _lastFreeScavenge >= kFreeScavengeInterval) {
           _lastFreeScavenge = now;
@@ -770,6 +782,7 @@ private:
   size_t _pagesFromDirty{0};
   size_t _pagesFromClean{0};
   size_t _pagesReleased{0};
+  size_t _largeLivePages{0};
   // THP mode: pages remapped (meshed, or reset to identity) at some point.
   // A MAP_FIXED remap makes a fresh VMA without MADV_HUGEPAGE; we leave it
   // that way, so the kernel never collapses (and refills) memory meshing
@@ -1126,7 +1139,8 @@ void MeshableArena<PageSize>::partialScavenge() {
   // faulting fresh pages in (and releasing them again) on every cycle.
   const uint64_t deadline = scavengeDeadlineNs();
   size_t keptPages = 0;
-  size_t warm = kLargeWarmPages;
+  bool overBudget = false;
+  size_t warm = largeWarmPages();
   for (int z = 0; z < kThpZones; z++) {
     for (size_t i = 0; i < kSpanClassCount; i++) {
       internal::vector<Span> kept{};
@@ -1136,7 +1150,10 @@ void MeshableArena<PageSize>::partialScavenge() {
         const Span span = bin[j];
         const bool keepWarmSpan = i == kSpanClassCount - 1 && span.length <= warm;
         // once over budget keep everything else; check the clock every 16 spans
-        if (keepWarmSpan || keptPages != 0 || ((j & 15) == 0 && pastDeadline(deadline))) {
+        if (!overBudget && (j & 15) == 0 && pastDeadline(deadline)) {
+          overBudget = true;
+        }
+        if (keepWarmSpan || overBudget) {
           if (keepWarmSpan) {
             warm -= span.length;
           }
@@ -1204,7 +1221,8 @@ void MeshableArena<PageSize>::scavenge(bool force, bool keepWarm) {
   }
 
   size_t keptPages = 0;
-  size_t warm = keepWarm ? kLargeWarmPages : 0;
+  bool overBudget = false;
+  size_t warm = keepWarm ? largeWarmPages() : 0;
   for (int z = 0; z < kThpZones; z++) {
     for (size_t i = 0; i < kSpanClassCount; i++) {
       internal::vector<Span> kept{};
@@ -1214,7 +1232,10 @@ void MeshableArena<PageSize>::scavenge(bool force, bool keepWarm) {
         const size_t j = jj - 1;
         const Span span = bin[j];
         const bool keepWarmSpan = i == kSpanClassCount - 1 && span.length <= warm;
-        if (keepWarmSpan || keptPages != 0 || ((j & 15) == 0 && pastDeadline(deadline))) {
+        if (!overBudget && (j & 15) == 0 && pastDeadline(deadline)) {
+          overBudget = true;  // once over budget keep everything else
+        }
+        if (keepWarmSpan || overBudget) {
           if (keepWarmSpan) {
             warm -= span.length;
           }
