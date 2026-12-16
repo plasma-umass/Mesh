@@ -414,6 +414,21 @@ public:
   // called with the arena lock held
   inline void noteLargeLive(ssize_t pages) {
     _largeLivePages = static_cast<size_t>(static_cast<ssize_t>(_largeLivePages) + pages);
+    if (pages > 0) {
+      _lastLargeAlloc = time::now();
+    }
+  }
+  // the warm pool only lasts while large allocations keep coming: idle for
+  // kLargeWarmIdle, it is released (an idle server returns to its footprint)
+  inline bool warmActive() const {
+    return time::now() - _lastLargeAlloc < kLargeWarmIdle;
+  }
+  // background mesher, arena lock held: release a warm pool gone idle
+  inline void releaseIdleWarm() {
+    if (_warmHeld && !warmActive()) {
+      _warmHeld = false;
+      partialScavenge();
+    }
   }
   // keepWarm: leave up to kLargeWarmPages of the newest large dirty spans
   // resident (automatic scavenges); explicit ones release everything
@@ -783,6 +798,8 @@ private:
   size_t _pagesFromClean{0};
   size_t _pagesReleased{0};
   size_t _largeLivePages{0};
+  time::time_point _lastLargeAlloc{};
+  bool _warmHeld{false};  // warm spans were kept by a scavenge
   // THP mode: pages remapped (meshed, or reset to identity) at some point.
   // A MAP_FIXED remap makes a fresh VMA without MADV_HUGEPAGE; we leave it
   // that way, so the kernel never collapses (and refills) memory meshing
@@ -1140,7 +1157,7 @@ void MeshableArena<PageSize>::partialScavenge() {
   const uint64_t deadline = scavengeDeadlineNs();
   size_t keptPages = 0;
   bool overBudget = false;
-  size_t warm = largeWarmPages();
+  size_t warm = warmActive() ? largeWarmPages() : 0;
   for (int z = 0; z < kThpZones; z++) {
     for (size_t i = 0; i < kSpanClassCount; i++) {
       internal::vector<Span> kept{};
@@ -1156,6 +1173,7 @@ void MeshableArena<PageSize>::partialScavenge() {
         if (keepWarmSpan || overBudget) {
           if (keepWarmSpan) {
             warm -= span.length;
+            _warmHeld = true;
           }
           kept.push_back(span);
           keptPages += span.length;
@@ -1222,7 +1240,7 @@ void MeshableArena<PageSize>::scavenge(bool force, bool keepWarm) {
 
   size_t keptPages = 0;
   bool overBudget = false;
-  size_t warm = keepWarm ? largeWarmPages() : 0;
+  size_t warm = keepWarm && warmActive() ? largeWarmPages() : 0;
   for (int z = 0; z < kThpZones; z++) {
     for (size_t i = 0; i < kSpanClassCount; i++) {
       internal::vector<Span> kept{};
@@ -1238,6 +1256,7 @@ void MeshableArena<PageSize>::scavenge(bool force, bool keepWarm) {
         if (keepWarmSpan || overBudget) {
           if (keepWarmSpan) {
             warm -= span.length;
+            _warmHeld = true;
           }
           kept.push_back(span);
           keptPages += span.length;

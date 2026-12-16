@@ -704,6 +704,10 @@ void *GlobalHeap<PageSize>::mesherMain(void *arg) {
     if (heap->_meshPeriodMs.load(std::memory_order_acquire) == kZeroMs || heap->_meshPeriod == 0) {
       continue;  // meshing disabled
     }
+    {
+      lock_guard<mutex> arenaLock(heap->_arenaLock);
+      heap->Super::releaseIdleWarm();
+    }
     if (!heap->_lastMeshEffective.load(std::memory_order_acquire)) {
       continue;  // nothing freed since an ineffective pass
     }

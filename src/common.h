@@ -208,6 +208,8 @@ static constexpr size_t kMinDirtyPageThreshold = 32;       // 32 pages
 // freed large spans kept resident by automatic scavenges (a warm pool, so
 // large allocations reuse memory instead of faulting fresh pages in): 32 MiB
 static constexpr size_t kLargeWarmBytes = 32 << 20;
+// ... released once no large allocation has happened for this long
+static constexpr std::chrono::milliseconds kLargeWarmIdle{1000};
 
 static constexpr uint32_t kSpanClassCount = 256;
 
