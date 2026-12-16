@@ -148,6 +148,21 @@ public:
     if (const char *s = getenv("MESH_MAX_PROBES")) {
       _maxProbes = std::max<size_t>(1, strtoull(s, nullptr, 10));
     }
+    if (const char *s = getenv("MESH_CLASS_SLICES")) {
+      _classSlices = std::max<size_t>(1, strtoull(s, nullptr, 10));
+    }
+    // searching in slices: bound each lock hold (merges and probes per slice).
+    // One slice per class (the default) keeps the full limits.
+    if (_classSlices > 1) {
+      _sliceMerges = kSliceMerges;
+      _maxClassProbes = kSliceProbes;
+    }
+    if (const char *s = getenv("MESH_SLICE_MERGES")) {
+      _sliceMerges = std::max<size_t>(1, strtoull(s, nullptr, 10));
+    }
+    if (const char *s = getenv("MESH_MAX_CLASS_PROBES")) {
+      _maxClassProbes = std::max<size_t>(1, strtoull(s, nullptr, 10));
+    }
     Super::setScavengeBudgetNs(budgetNs("MESH_SCAVENGE_BUDGET_MS", kScavengeBudget));
   }
 
@@ -644,6 +659,10 @@ public:
 
   void setMeshPeriodMs(std::chrono::milliseconds period) {
     _meshPeriodMs.store(period, std::memory_order_release);
+    if (period == kZeroMs && _bgMesh.load(std::memory_order_acquire)) {
+      // meshing off: wait out a background pass in flight
+      lock_guard<mutex> passLock(_meshPassLock);
+    }
   }
 
   void lock() {
@@ -772,7 +791,7 @@ private:
   // check for meshes in all size classes -- must be called LOCKED
   void meshAllSizeClassesLocked();
   template <typename WithClass, typename WithArena>
-  void meshPass(WithClass &&withClass, WithArena &&withArena);
+  void meshPass(WithClass &&withClass, WithArena &&withArena, size_t slices, size_t sliceMerges);
   // one pass from the background mesher: one size class locked at a time
   void meshPassBackground();
   static void *mesherMain(void *arg);
@@ -849,10 +868,15 @@ private:
   }
 
   size_t meshSizeClassLocked(size_t sizeClass, MergeSetArray<PageSize> &mergeSets, SplitArray<PageSize> &left,
-                             SplitArray<PageSize> &right, PassBudget &budget);
+                             SplitArray<PageSize> &right, PassBudget &budget, size_t maxMerges = kMaxMergeSets);
 
   uint64_t _passBudgetNs{0};
   size_t _maxProbes{kDefaultMaxProbes};
+  size_t _maxClassProbes{kMaxProbesPerClass};
+  // background mesher: SplitMesher runs per size class per pass, each under
+  // its own short hold of the class lock (MESH_CLASS_SLICES)
+  size_t _classSlices{1};
+  size_t _sliceMerges{kMaxMergeSets};  // pairs meshed per slice (MESH_SLICE_MERGES)
   // serializes mesh passes (inline, background, mallctl) and fork
   mutable mutex _meshPassLock{};
   atomic<bool> _bgMesh{false};

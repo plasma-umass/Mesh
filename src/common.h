@@ -192,6 +192,10 @@ static constexpr size_t kDefaultMaxProbes = 256;
 // probes per size class per pass, so one large class can't spend a pass's
 // whole time budget searching and starve the others (~1-2 ms)
 static constexpr size_t kMaxProbesPerClass = 1 << 18;
+// background mesher searching in slices (MESH_CLASS_SLICES > 1): per slice,
+// at most this many merges and probes, so each class-lock hold is a few ms
+static constexpr size_t kSliceMerges = 64;
+static constexpr size_t kSliceProbes = 1 << 16;
 
 // maximum number of dirty pages to hold onto before we flush them
 // back to the OS (via MeshableArena::scavenge()
@@ -281,6 +285,29 @@ inline constexpr int ClassForByteSize(const size_t sz) {
 
 using std::condition_variable;
 using std::function;
+
+// A non-owning reference to a callable, for callbacks invoked while the heap's
+// locks are held: unlike std::function it never allocates (an allocation
+// there can need a refill, which takes a size-class lock -- out of order).
+template <typename F>
+class FunctionRef;
+template <typename R, typename... Args>
+class FunctionRef<R(Args...)> {
+public:
+  template <typename C>
+  FunctionRef(C &callable) noexcept  // NOLINT: implicit, like std::function
+      : _obj(static_cast<void *>(&callable)), _call([](void *obj, Args... args) -> R {
+          return (*static_cast<C *>(obj))(std::forward<Args>(args)...);
+        }) {
+  }
+  R operator()(Args... args) const {
+    return _call(_obj, std::forward<Args>(args)...);
+  }
+
+private:
+  void *_obj;
+  R (*_call)(void *, Args...);
+};
 using std::lock_guard;
 using std::mt19937_64;
 using std::mutex;

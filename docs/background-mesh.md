@@ -50,6 +50,45 @@ itself, so requests waiting on it were delayed by the whole pass.
 - **A fork stress test** with the mesher running every 1 ms passes: 200 forks
   while three threads churn allocations, under `LD_PRELOAD` on Linux.
 
+## No allocation during a pass
+
+A pass used to build its callbacks with `std::function`, which can allocate,
+while it holds the class and arena locks.  On the mesher thread that
+allocation goes through Mesh: the first one builds the thread's heap, and any
+of them may need a refill, which takes another size class's lock while the
+arena lock is held.  That is the wrong lock order: Valkey deadlocked against
+its own allocations during `DEBUG POPULATE`.  Inline passes didn't hit it
+because the application thread's allocations were served from its warm fast
+path.  The callbacks are now `FunctionRef`s, non-owning and never allocating,
+and the mesher builds its thread heap before taking any lock.
+
+## Deeper search in slices (opt-in, not the default)
+
+`MESH_CLASS_SLICES=N` searches each size class up to `N` times per pass.  Each
+run is a fresh split, under its own short hold of the class lock: at most
+`kSliceProbes` (2^16) probes and `kSliceMerges` (64) merges, with a 100 us
+pause between holds so waiting threads get the lock.  With one slice, the
+default, a class keeps the full limits.
+
+Measured with `MESH_CLASS_SLICES=16 MESH_MAX_PROBES=1024 MESH_PASS_BUDGET_MS=50`
+(3 interleaved trials):
+
+| high-key | default mesher | sliced |
+|---|---|---|
+| Redis: final / mean | 181.9 / 220.1 MiB | 178.3 / 205.4 |
+| Valkey: final / mean | 163.6 / 193.0 | 161.2 / 189.9 |
+| p99.9 (Redis / Valkey) | 10.3 / 9.0 ms | 26.3 / 30.3 |
+
+The memory gain is 1.5–2% final and 2–7% mean, for a 2.5–3× worse p99.9, so
+slicing stays off by default.  A deeper search fills each pass budget, and the
+class locks it takes in turn still delay requests.
+
+On the way: without the per-slice limits, slices made p99.9 track the pass
+budget (55–200 ms).  The merge phase, copying and remapping found pairs, ran
+under one lock hold.  A 64-merge cap that also applied with a single slice
+crippled the default mesher (about 1,000 meshes per run instead of about 24,000);
+the limits now apply only when slicing.
+
 ## Not yet
 
 - **On by default.**  It's opt-in here.
