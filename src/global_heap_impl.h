@@ -82,6 +82,7 @@ void GlobalHeap<PageSize>::freeFor(MiniHeapT *mh, void *ptr, size_t startEpoch) 
     // Lock ordering: large alloc lock -> arena lock
     lock_guard<mutex> lock(_largeAllocLock);
     lock_guard<mutex> arenaLock(_arenaLock);
+    Super::noteLargeLive(-static_cast<ssize_t>(mh->spanSize() / getPageSize()));
     freeMiniheapLocked(mh, false);
     return;
   }
@@ -595,7 +596,7 @@ void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena
 
   // release those pages, and reset freed meshed spans to the identity
   // mapping, which also returns their VMAs under the cap
-  withArena([&] { Super::scavenge(true); });
+  withArena([&] { Super::scavenge(true, true); });
 
   if (!_lastMeshEffective.load(std::memory_order::memory_order_acquire)) {
     return;
@@ -659,7 +660,7 @@ void GlobalHeap<PageSize>::meshPass(WithClass &&withClass, WithArena &&withArena
   _lastMeshEffective = totalMeshCount > 256 || budget.exhausted || deferredAny;
   _stats.meshCount += totalMeshCount;
 
-  withArena([&] { Super::scavenge(true); });
+  withArena([&] { Super::scavenge(true, true); });
 
   _lastMesh.store(time::now(), std::memory_order_release);
 }
@@ -702,6 +703,10 @@ void *GlobalHeap<PageSize>::mesherMain(void *arg) {
     nanosleep(&ts, nullptr);
     if (heap->_meshPeriodMs.load(std::memory_order_acquire) == kZeroMs || heap->_meshPeriod == 0) {
       continue;  // meshing disabled
+    }
+    {
+      lock_guard<mutex> arenaLock(heap->_arenaLock);
+      heap->Super::releaseIdleWarm();
     }
     if (!heap->_lastMeshEffective.load(std::memory_order_acquire)) {
       continue;  // nothing freed since an ineffective pass
@@ -865,6 +870,9 @@ void GlobalHeap<PageSize>::dumpStats(int level, bool beDetailed) const {
     debug("Arena VMAs:         %zu (limit %zu of vm.max_map_count %zu)\n", Super::arenaVmaCount(),
           Super::arenaVmaLimit(), Super::maxMapCount());
   }
+  debug("Pages reused/new:   %.1f / %.1f MiB (dirty / clean); released %.1f MiB\n",
+        Super::pagesFromDirty() * (double)PageSize / 1048576, Super::pagesFromClean() * (double)PageSize / 1048576,
+        Super::pagesReleased() * (double)PageSize / 1048576);
   debug("Meshed MB (total):  %.1f\n", (size_t)_stats.meshCount * (double)PageSize / 1024.0 / 1024.0);
   debug("Meshed pages HWM:   %zu\n", meshedPageHWM);
   debug("Meshed MB HWM:      %.1f\n", meshedPageHWM * (double)PageSize / 1024.0 / 1024.0);

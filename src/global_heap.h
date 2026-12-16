@@ -238,6 +238,7 @@ public:
 
     const size_t pageSize = getPageSize();
     MiniHeapT *mh = allocMiniheapLocked(-1, pageCount, 1, pageCount * pageSize, pageAlignment);
+    Super::noteLargeLive(static_cast<ssize_t>(pageCount));
 
     d_assert(mh->isLargeAlloc());
     d_assert(mh->spanSize() == pageCount * pageSize);
