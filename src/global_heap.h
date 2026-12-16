@@ -815,7 +815,7 @@ public:
   // across fork).  No lock is held: pthread_create allocates (TLS) through
   // this heap, and the heap lock includes the pass lock.
   void ensureMesher() {
-    const pid_t me = getpid();
+    const pid_t me = Super::pid();
     pid_t seen = _mesherPid.load(std::memory_order_acquire);
     if (likely(seen == me)) {
       return;

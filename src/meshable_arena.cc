@@ -58,6 +58,7 @@ void MeshableArena<PageSize>::doAfterForkChild() {
 template <size_t PageSize>
 void MeshableArena<PageSize>::afterForkChild() {
   runtime<PageSize>().updatePid();
+  _pid = getpid();
 
   if (!kMeshingEnabled) {
     return;

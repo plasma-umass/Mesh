@@ -416,6 +416,11 @@ public:
     return _rssKbAtHWM;
   }
 
+  // this process's pid, refreshed after fork (getpid is a system call)
+  inline pid_t pid() const {
+    return _pid;
+  }
+
   char *arenaBegin() const {
     return reinterpret_cast<char *>(_arenaBegin);
   }
@@ -725,6 +730,7 @@ private:
   internal::RelaxedBitmap _vmaBoundaries{
       kArenaSize / PageSize,
       reinterpret_cast<char *>(OneWayMmapHeap().malloc(bitmap::representationSize(kArenaSize / PageSize))), false};
+  pid_t _pid{getpid()};
   size_t _vmaBoundaryCount{0};
   // THP mode: pages remapped (meshed, or reset to identity) at some point.
   // A MAP_FIXED remap makes a fresh VMA without MADV_HUGEPAGE; we leave it
