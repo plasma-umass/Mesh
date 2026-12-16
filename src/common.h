@@ -192,6 +192,10 @@ static constexpr size_t kDefaultMaxProbes = 256;
 // probes per size class per pass, so one large class can't spend a pass's
 // whole time budget searching and starve the others (~1-2 ms)
 static constexpr size_t kMaxProbesPerClass = 1 << 18;
+// background mesher searching in slices (MESH_CLASS_SLICES > 1): per slice,
+// at most this many merges and probes, so each class-lock hold is a few ms
+static constexpr size_t kSliceMerges = 64;
+static constexpr size_t kSliceProbes = 1 << 16;
 
 // maximum number of dirty pages to hold onto before we flush them
 // back to the OS (via MeshableArena::scavenge()
