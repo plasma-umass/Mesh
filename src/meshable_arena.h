@@ -407,7 +407,7 @@ public:
   // the warm pool's size: as many pages as live large allocations hold, at
   // least kLargeWarmBytes and at most 1 GiB.  (glibc keeps freed memory in its
   // heap; a fixed 32 MiB pool left malloc-large faulting half its pages, half
-  // the live size still 15%.  Equal to it, malloc-large matches glibc's peak.)
+  // the live size 15%.  At the live size, about 8%.)
   inline size_t largeWarmPages() const {
     return std::min(kLargeWarmMaxPages, std::max(kLargeWarmPages, _largeLivePages));
   }
