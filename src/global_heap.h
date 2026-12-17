@@ -715,6 +715,13 @@ public:
       return;
     }
 
+    // background mesher running in this process: nothing to do here (and no
+    // clock read on every free into a detached span)
+    if (likely(_bgMesh.load(std::memory_order_relaxed) &&
+               _mesherPid.load(std::memory_order_relaxed) == Super::pid())) {
+      return;
+    }
+
     const auto now = time::now();
     const auto lastMesh = _lastMesh.load(std::memory_order_acquire);
     auto duration = chrono::duration_cast<chrono::milliseconds>(now - lastMesh);
