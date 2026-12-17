@@ -240,6 +240,20 @@ public:
     d_assert(addedCapacity);
   }
 
+  // room for another attached miniheap?
+  inline bool canAdopt() const {
+    return !_attachedMiniheaps.full();
+  }
+
+  // attach one more miniheap (reclaimed on free); its free slots come in on
+  // the next local refill
+  inline void adopt(MiniHeapT *mh) {
+    const size_t i = _attachedMiniheaps.size();
+    _attachedMiniheaps.append(mh);
+    _start[i] = mh->getSpanStart(_arenaBegin);
+    mh->setSvOffset(i);
+  }
+
   inline void *ATTRIBUTE_ALWAYS_INLINE ptrFromOffset(sv::Entry off) const {
     d_assert(off.miniheapOffset() < _attachedMiniheaps.size());
     return reinterpret_cast<void *>(_start[off.miniheapOffset()] + off.bit() * _objectSize);
