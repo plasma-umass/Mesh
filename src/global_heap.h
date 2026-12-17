@@ -406,12 +406,22 @@ public:
     // would then list an attached span.  (Attaching from the partial list is
     // what refills already do.)
     if (miniheapFor(ptr) != mh || mh->lastOwner() != me || mh->isMeshed() || mh->hasMeshed() ||
-        mh->isLargeAlloc() || mh->sizeClass() != sizeClass || mh->freelistId() != list::Partial || mh->isPending()) {
+        mh->isLargeAlloc() || mh->sizeClass() != sizeClass || mh->isPending()) {
       return false;
     }
-    mh->setAttached(me, &_partialFreelist[sizeClass].first);
-    d_assert(_partialFreelist[sizeClass].second > 0);
-    _partialFreelist[sizeClass].second--;
+    if (mh->freelistId() == list::Partial) {
+      mh->setAttached(me, &_partialFreelist[sizeClass].first);
+      d_assert(_partialFreelist[sizeClass].second > 0);
+      _partialFreelist[sizeClass].second--;
+    } else if (mh->freelistId() == list::Full) {
+      // not on any list; claim it atomically against a concurrent pending push
+      if (!mh->tryClaimFromFull()) {
+        return false;
+      }
+      mh->setAttached(me, nullptr);
+    } else {
+      return false;
+    }
     _stats.mhReclaimed++;
     return true;
   }
