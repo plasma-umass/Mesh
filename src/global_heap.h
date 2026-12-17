@@ -401,10 +401,10 @@ public:
     }
     lock_guard<mutex> lock(_miniheapLocks[sizeClass]);
     drainPendingPartialLocked(sizeClass);
-    // only spans on the partial list: a Full span can be flagged pending by a
-    // concurrent lock-free free (tryPushPendingPartial), and the next drain
-    // would then list an attached span.  (Attaching from the partial list is
-    // what refills already do.)
+    // A span on the partial list is attached as refills do.  A Full span is on
+    // no list; it is claimed with one atomic Full->Attached transition, so a
+    // concurrent lock-free free (tryPushPendingPartial) can't also push it on
+    // the pending list.  Pending spans were just drained above.
     if (miniheapFor(ptr) != mh || mh->lastOwner() != me || mh->isMeshed() || mh->hasMeshed() ||
         mh->isLargeAlloc() || mh->sizeClass() != sizeClass || mh->isPending()) {
       return false;
