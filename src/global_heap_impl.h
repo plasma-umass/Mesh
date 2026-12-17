@@ -846,6 +846,7 @@ void GlobalHeap<PageSize>::dumpStats(int level, bool beDetailed) const {
   debug("Mesh passes:        %zu (total %.1f ms, max %.2f ms; %zu pairs deferred until settled)\n",
         (size_t)_stats.meshPassCount, _stats.meshPassTotalNs / 1e6, _stats.meshPassMaxNs / 1e6,
         (size_t)_stats.meshPairsDeferred);
+  debug("Spans reclaimed:    %zu (re-attached by their last owner on free)\n", (size_t)_stats.mhReclaimed);
   if (backgroundMesh()) {
     debug("Background mesher:  %zu passes (one size class locked at a time)\n", (size_t)_stats.meshPassesBackground);
   }

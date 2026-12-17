@@ -365,13 +365,22 @@ public:
     return _current.load(std::memory_order::memory_order_acquire);
   }
 
+  // Detaching keeps the last owner, negated: that thread may reclaim the
+  // span when it frees into it again (ThreadLocalHeap::free).
   inline void unsetAttached() {
     // mesh::debug("MiniHeap(%p:%5zu): current <- UNSET\n", this, objectSize());
-    _current.store(0, std::memory_order::memory_order_release);
+    const pid_t owner = current();
+    _current.store(owner > 0 ? -owner : owner, std::memory_order::memory_order_release);
   }
 
   inline bool isAttached() const {
-    return current() != 0;
+    return current() > 0;
+  }
+
+  // the thread this span was last attached to, if detached (else 0)
+  inline pid_t lastOwner() const {
+    const pid_t c = current();
+    return c < 0 ? -c : 0;
   }
 
   inline bool ATTRIBUTE_ALWAYS_INLINE isMeshed() const {

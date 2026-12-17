@@ -204,6 +204,16 @@ public:
       return;
     }
 
+    // a span we owned until it filled: take it back (MESH_RECLAIM=0 disables)
+    if (mh && kReclaimOnFree && mh->current() == -_current && !mh->hasMeshed()) {
+      ShuffleVectorT &shuffleVector = _shuffleVector[mh->sizeClass()];
+      if (shuffleVector.canAdopt() && _global->reclaimForFree(mh, ptr, _current)) {
+        shuffleVector.adopt(mh);
+        shuffleVector.free(mh, ptr);
+        return;
+      }
+    }
+
     _global->freeFor(mh, ptr, startEpoch);
   }
 
@@ -247,6 +257,7 @@ public:
 
 protected:
   ShuffleVectorT _shuffleVector[kNumBins] CACHELINE_ALIGNED;
+  static constexpr bool kReclaimOnFree = true;
   // this cacheline is read-mostly (only changed when creating + destroying threads)
   const pid_t _current CACHELINE_ALIGNED{0};
   GlobalHeapT *_global;

@@ -84,6 +84,7 @@ public:
   // lock, so its duration is a pause for any thread that allocates or frees
   atomic_size_t meshPassCount;
   atomic_size_t meshPassesBackground;  // passes run by the background mesher
+  atomic_size_t mhReclaimed;           // spans re-attached by their last owner on free
   atomic_size_t meshPassTotalNs;
   atomic_size_t meshPassMaxNs;
   // meshable pairs skipped because a span's occupancy was still changing
@@ -387,6 +388,32 @@ public:
     mh->unsetAttached();
     const auto inUse = mh->inUseCount();
     postFreeLocked(mh, sizeClass, inUse);
+  }
+
+  // A thread frees into a span it owned until the span filled: re-attach it,
+  // so this and later frees by the owner take the local fast path.  False
+  // if anything changed since the unlocked check (attached elsewhere,
+  // meshed, or ptr now maps elsewhere); then the caller frees normally.
+  bool reclaimForFree(MiniHeapT *mh, const void *ptr, pid_t me) {
+    const int sizeClass = mh->sizeClass();
+    if (sizeClass < 0 || sizeClass >= kNumBins) {
+      return false;
+    }
+    lock_guard<mutex> lock(_miniheapLocks[sizeClass]);
+    drainPendingPartialLocked(sizeClass);
+    // only spans on the partial list: a Full span can be flagged pending by a
+    // concurrent lock-free free (tryPushPendingPartial), and the next drain
+    // would then list an attached span.  (Attaching from the partial list is
+    // what refills already do.)
+    if (miniheapFor(ptr) != mh || mh->lastOwner() != me || mh->isMeshed() || mh->hasMeshed() ||
+        mh->isLargeAlloc() || mh->sizeClass() != sizeClass || mh->freelistId() != list::Partial || mh->isPending()) {
+      return false;
+    }
+    mh->setAttached(me, &_partialFreelist[sizeClass].first);
+    d_assert(_partialFreelist[sizeClass].second > 0);
+    _partialFreelist[sizeClass].second--;
+    _stats.mhReclaimed++;
+    return true;
   }
 
   template <uint32_t Size>
