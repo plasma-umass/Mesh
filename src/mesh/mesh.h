@@ -4,8 +4,8 @@
 // Version 2.0, that can be found in the LICENSE file.
 
 #pragma once
-#ifndef PLASMA__MESH_H
-#define PLASMA__MESH_H
+#ifndef MESH__MESH_H
+#define MESH__MESH_H
 
 #include <stddef.h>
 
@@ -30,4 +30,4 @@ size_t mesh_usable_size(void *ptr);
 }
 #endif
 
-#endif /* PLASMA__MESH_H */
+#endif /* MESH__MESH_H */

@@ -138,11 +138,11 @@ experiments.
 
 ## Programmatic interface
 
-Programs can query and control Mesh through `<plasma/mesh.h>`. The interface
+Programs can query and control Mesh through `<mesh/mesh.h>`. The interface
 is modeled on jemalloc's `mallctl`:
 
 ```c
-#include <plasma/mesh.h>
+#include <mesh/mesh.h>
 
 size_t value, len = sizeof value;
 

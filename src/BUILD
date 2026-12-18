@@ -142,7 +142,7 @@ cc_library(
     }),
     hdrs = glob([
         "*.h",
-        "plasma/*.h",
+        "mesh/*.h",
         "rng/*.h",
         "gnu_wrapper.cc",
         "mac_wrapper.cc",
@@ -167,7 +167,7 @@ cc_library(
     ],
     hdrs = glob([
         "*.h",
-        "plasma/*.h",
+        "mesh/*.h",
         "rng/*.h",
         "gnu_wrapper.cc",
         "mac_wrapper.cc",
@@ -200,7 +200,7 @@ cc_library(
     ],
     hdrs = glob([
         "*.h",
-        "plasma/*.h",
+        "mesh/*.h",
         "rng/*.h",
         "gnu_wrapper.cc",
         "mac_wrapper.cc",
@@ -353,7 +353,7 @@ MESH_SHARED_SRCS = [
 
 MESH_SHARED_HDRS = glob([
     "*.h",
-    "plasma/*.h",
+    "mesh/*.h",
     "rng/*.h",
     "static/*.h",
 ])

@@ -265,13 +265,14 @@ if(INSTALL_MESH)
     #Create target for copying library and header dir
     add_custom_target(install_mesh
             COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:mesh> $ENV{mesh_install_dir}/lib/$<TARGET_FILE_NAME:mesh>
-            COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/src/plasma/mesh.h $ENV{mesh_install_dir}/include/plasma/mesh.h
+            COMMAND ${CMAKE_COMMAND} -E make_directory $ENV{mesh_install_dir}/include/mesh
+            COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/src/mesh/mesh.h $ENV{mesh_install_dir}/include/mesh/mesh.h
             )
     #Create target for deleting library and header dir
     add_custom_target(uninstall_mesh
             COMMAND ${CMAKE_COMMAND} -E remove -f $ENV{mesh_install_dir}/lib/$<TARGET_FILE_NAME:mesh>
-            COMMAND ${CMAKE_COMMAND} -E remove -f $ENV{mesh_install_dir}/include/plasma/mesh.h
-            COMMAND ${CMAKE_COMMAND} -E remove_directory $ENV{mesh_install_dir}/include/plasma
+            COMMAND ${CMAKE_COMMAND} -E remove -f $ENV{mesh_install_dir}/include/mesh/mesh.h
+            COMMAND ${CMAKE_COMMAND} -E remove_directory $ENV{mesh_install_dir}/include/mesh
             )
 
     #Export or remove library paths (you will need to run with sudo/elevated privileges if doing a system wide installation)
