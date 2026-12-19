@@ -40,7 +40,7 @@ CONFIG  = Makefile
 # clang-format sources (exclude gnulib's rpl_printf.c)
 FORMAT_SRCS := $(filter-out src/rpl_printf.c, \
 	$(wildcard src/*.cc src/*.c src/*.h) \
-	$(wildcard src/plasma/*.h) \
+	$(wildcard src/mesh/*.h) \
 	$(wildcard src/rng/*.h) \
 	$(wildcard src/static/*.h) \
 	$(wildcard src/testing/unit/*.cc) \
@@ -69,8 +69,8 @@ install:
 	install -c -m 0755 bazel-bin/src/$(DYNAMIC_LIB) $(PREFIX)/lib/$(INSTALL_DYNAMIC)
 	install -c -m 0644 bazel-bin/src/$(STATIC_LIB) $(PREFIX)/lib/$(INSTALL_STATIC)
 	$(LDCONFIG)
-	mkdir -p $(PREFIX)/include/plasma
-	install -c -m 0755 src/plasma/mesh.h $(PREFIX)/include/plasma/mesh.h
+	mkdir -p $(PREFIX)/include/mesh
+	install -c -m 0644 src/mesh/mesh.h $(PREFIX)/include/mesh/mesh.h
 
 clang-coverage: $(UNIT_BIN) $(CONFIG)
 	mkdir -p "$(COV_DIR)"

@@ -266,7 +266,6 @@ struct Span {
   Length length;
 };
 
-// keep in-sync with the version in plasma/mesh.h
 enum BitType {
   MESH_BIT_0,
   MESH_BIT_1,
