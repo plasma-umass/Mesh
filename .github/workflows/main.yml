@@ -31,6 +31,17 @@ jobs:
       run: |
        cd cmake-cache
        make coverage_gcc
+    - name: Install, link against the installed header and library, uninstall
+      run: |
+        cd cmake-cache
+        ../cmake/bin/cmake --install . --prefix "$RUNNER_TEMP/mesh"
+        test -f "$RUNNER_TEMP/mesh/include/mesh/mesh.h"
+        printf '#include <mesh/mesh.h>\n#include <stdlib.h>\nint main(void) { size_t v, n = sizeof v; free(malloc(64)); return mesh_mallctl("mesh.compact", &v, &n, NULL, 0); }\n' > api.c
+        LIBDIR=$(dirname "$(find "$RUNNER_TEMP/mesh" -name libmesh.so | head -1)")
+        cc -I"$RUNNER_TEMP/mesh/include" api.c -L"$LIBDIR" -lmesh -o api
+        LD_LIBRARY_PATH="$LIBDIR" ./api
+        ../cmake/bin/cmake --build . --target uninstall
+        test -z "$(find "$RUNNER_TEMP/mesh" -type f)"
 
   # Mesh's write barrier in each mode (src/write_barrier.h).  The userfaultfd
   # modes need Linux 5.19+ (uffd-wp on shmem); "uffd" also needs kernel-mode

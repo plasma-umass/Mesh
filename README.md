@@ -72,12 +72,17 @@ make
 sudo make install
 ```
 
-Or with CMake (the library ends up in `build/lib/`):
+Or with CMake:
 
 ```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release   # add -DCMAKE_INSTALL_PREFIX=<dir> to install elsewhere
 cmake --build build -j
+sudo cmake --install build                       # to /usr/local; on Linux, then run sudo ldconfig
 ```
+
+`cmake --build build --target uninstall` removes what was installed. To use
+Mesh without installing it, preload `build/lib/libmesh.so` (or
+`libmesh.dylib`) directly.
 
 ### Run a program with Mesh
 

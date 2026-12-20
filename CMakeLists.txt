@@ -46,8 +46,6 @@ set_property(CACHE RANDOMIZATION PROPERTY STRINGS "0;1;2")
 option(DISABLE_MESHING "Disable meshing" OFF)
 option(SUFFIX "Always suffix the mesh library with randomization + meshing info" OFF)
 option(CLANG "Build with clang" OFF)
-option(INSTALL_MESH "Install mesh to the system" OFF)
-option(SYS_WIDE_INSTALL "Install mesh as a system-wide library" OFF)
 
 
 
@@ -227,76 +225,23 @@ file(MAKE_DIRECTORY ${PROJECT_SOURCE_DIR}/coverage)
 #Go to subdirectory to build libraries
 add_subdirectory(src)
 
-#Installation procedures
-if(INSTALL_MESH)
-    #Check OS and target installation directories
-    if(WIN32)
-        set(system_wide_installation_dir C:\\Program Files\\mesh)
-        set(user_wide_installation_dir C:\\User\\$ENV{USERNAME}\\AppData\\Local\\mesh)
-        set(user $ENV{USERNAME})
-        add_custom_target(delete_local_installation_dir
-                COMMAND ${CMAKE_COMMAND} -E remove_directory ${user_wide_installation_dir})
-    elseif(APPLE)
-        set(system_wide_installation_dir /usr/local)
-        set(user_wide_installation_dir /Users/$ENV{USER}/Library/mesh)
-        set(user $ENV{USER})
-        add_custom_target(delete_local_installation_dir
-                COMMAND ${CMAKE_COMMAND} -E remove_directory ${user_wide_installation_dir})
-    else()
-        #Linux
-        set(system_wide_installation_dir /usr/local)
-        set(user_wide_installation_dir /home/$ENV{USERNAME}/.local)
-        set(user $ENV{USERNAME})
-        add_custom_target(delete_local_installation_dir)
-    endif()
+# Installation: `cmake --install <build dir> [--prefix <dir>]` installs the
+# library to <prefix>/lib and the header to <prefix>/include/mesh/mesh.h
+# (default prefix /usr/local).  `cmake --build <build dir> --target uninstall`
+# removes what was installed.
+include(GNUInstallDirs)
+if(APPLE)
+    # absolute install name, so programs linked with -lmesh find the dylib
+    set_target_properties(mesh PROPERTIES INSTALL_NAME_DIR "${CMAKE_INSTALL_FULL_LIBDIR}")
+endif()
+install(TARGETS mesh
+        LIBRARY DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+        RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(FILES ${PROJECT_SOURCE_DIR}/src/mesh/mesh.h DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/mesh)
 
-    #This check prevents that running installation as sudo changes the username
-    if(NOT ENV{mesh_install_dir})
-        if(SYS_WIDE_INSTALL)
-            set(ENV{mesh_install_dir} ${system_wide_installation_dir})
-            set(ENV{mesh_syswide} ON)
-        else()
-            set(ENV{mesh_install_dir} ${user_wide_installation_dir})
-            set(ENV{mesh_syswide} OFF)
-        endif()
-        set(ENV{mesh_user} ${user})
-    endif()
-
-    #Create target for copying library and header dir
-    add_custom_target(install_mesh
-            COMMAND ${CMAKE_COMMAND} -E copy $<TARGET_FILE:mesh> $ENV{mesh_install_dir}/lib/$<TARGET_FILE_NAME:mesh>
-            COMMAND ${CMAKE_COMMAND} -E make_directory $ENV{mesh_install_dir}/include/mesh
-            COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_SOURCE_DIR}/src/mesh/mesh.h $ENV{mesh_install_dir}/include/mesh/mesh.h
-            )
-    #Create target for deleting library and header dir
-    add_custom_target(uninstall_mesh
-            COMMAND ${CMAKE_COMMAND} -E remove -f $ENV{mesh_install_dir}/lib/$<TARGET_FILE_NAME:mesh>
-            COMMAND ${CMAKE_COMMAND} -E remove -f $ENV{mesh_install_dir}/include/mesh/mesh.h
-            COMMAND ${CMAKE_COMMAND} -E remove_directory $ENV{mesh_install_dir}/include/mesh
-            )
-
-    #Export or remove library paths (you will need to run with sudo/elevated privileges if doing a system wide installation)
-    #I didn't add a DEPENDS clause on purpose, or the mesh and install_mesh targets would run as root
-    add_custom_target(export_mesh
-            COMMAND ${CMAKE_COMMAND} -DINSTALLATION_DIR="$ENV{mesh_install_dir}" -DUSER="$ENV{mesh_user}" -DSYSWIDE="$ENV{mesh_syswide}" -P ${CMAKE_SOURCE_DIR}/support/export_mesh.cmake
-            )
-    add_custom_target(remove_export_mesh
-            COMMAND ${CMAKE_COMMAND} -DINSTALLATION_DIR="$ENV{mesh_install_dir}" -DUSER="$ENV{mesh_user}" -DSYSWIDE="$ENV{mesh_syswide}" -P ${CMAKE_SOURCE_DIR}/support/remove_export_mesh.cmake
-            )
-
-    #Additional glue targets that trigger both install&export or uninstall&remove export
-    add_custom_target(install_and_export
-            DEPENDS install_mesh export_mesh
-            )
-
-    if(SYS_WIDE_INSTALL)
-        add_custom_target(uninstall_and_remove_export
-                DEPENDS uninstall_mesh remove_export_mesh
-                )
-    else()
-        add_custom_target(uninstall_and_remove_export
-                DEPENDS uninstall_mesh remove_export_mesh delete_local_installation_dir
-                )
-    endif()
-
+if(NOT TARGET uninstall)
+    configure_file(${PROJECT_SOURCE_DIR}/support/cmake_uninstall.cmake.in
+                   ${CMAKE_BINARY_DIR}/cmake_uninstall.cmake @ONLY)
+    add_custom_target(uninstall COMMAND ${CMAKE_COMMAND} -P ${CMAKE_BINARY_DIR}/cmake_uninstall.cmake)
 endif()
