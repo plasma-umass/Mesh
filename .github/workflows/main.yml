@@ -71,6 +71,10 @@ jobs:
       run: |
         g++ -O2 -std=c++17 -pthread -Wall src/testing/uffd-barrier-probe.cc -o uffd-barrier-probe
         if [ "$MESH_BARRIER" = uffd ]; then ./uffd-barrier-probe; else ./uffd-barrier-probe --user-mode-only; fi
+    - name: C++ operator bindings (LD_PRELOAD)
+      run: |
+        g++ -O2 -std=c++17 -fPIE -pie -Wall src/testing/cxx-operators-binding.cc -o cxx-operators-binding -ldl
+        LD_PRELOAD="$PWD/build/lib/libmesh.so" ./cxx-operators-binding
     - name: End-to-end stress (LD_PRELOAD)
       run: |
         g++ -O2 -std=c++17 -pthread -Wall src/testing/mesh-barrier-stress.cc -o mesh-barrier-stress -ldl

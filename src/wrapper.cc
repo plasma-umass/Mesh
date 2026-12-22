@@ -485,6 +485,79 @@ MESH_EXPORT CACHELINE_ALIGNED_FN void operator delete[](void *ptr, size_t sz)
 
 #endif  // __cpp_sized_deallocation
 
+// nothrow delete: the deallocation functions matching nothrow new. Without
+// these, and the aligned forms below, those operators bound to the C++
+// runtime's definitions instead of Mesh's (which then called Mesh's malloc and
+// free, so the memory was right but every call went through libstdc++).
+static inline void cxx_delete_dispatch(void *ptr) {
+  if (likely(getPageSize() == kPageSize4K)) {
+    cxx_delete_impl<kPageSize4K>(ptr);
+  } else {
+    cxx_delete_impl<kPageSize16K>(ptr);
+  }
+}
+
+MESH_EXPORT CACHELINE_ALIGNED_FN void operator delete(void *ptr, const std::nothrow_t &) noexcept {
+  cxx_delete_dispatch(ptr);
+}
+
+MESH_EXPORT CACHELINE_ALIGNED_FN void operator delete[](void *ptr, const std::nothrow_t &) noexcept {
+  cxx_delete_dispatch(ptr);
+}
+
+#if defined(__cpp_aligned_new) && __cpp_aligned_new >= 201606
+// Aligned new/delete (C++17). Memory comes from Mesh's memalign, which free
+// accepts, so every aligned delete is a plain free.
+MESH_EXPORT CACHELINE_ALIGNED_FN void *operator new(size_t sz, std::align_val_t al) {
+  void *ptr = CUSTOM_MEMALIGN(static_cast<size_t>(al), sz);
+  if (unlikely(ptr == nullptr)) {
+    throw std::bad_alloc();
+  }
+  return ptr;
+}
+
+MESH_EXPORT CACHELINE_ALIGNED_FN void *operator new[](size_t sz, std::align_val_t al) {
+  void *ptr = CUSTOM_MEMALIGN(static_cast<size_t>(al), sz);
+  if (unlikely(ptr == nullptr)) {
+    throw std::bad_alloc();
+  }
+  return ptr;
+}
+
+MESH_EXPORT CACHELINE_ALIGNED_FN void *operator new(size_t sz, std::align_val_t al, const std::nothrow_t &) noexcept {
+  return CUSTOM_MEMALIGN(static_cast<size_t>(al), sz);
+}
+
+MESH_EXPORT CACHELINE_ALIGNED_FN void *operator new[](size_t sz, std::align_val_t al,
+                                                     const std::nothrow_t &) noexcept {
+  return CUSTOM_MEMALIGN(static_cast<size_t>(al), sz);
+}
+
+MESH_EXPORT CACHELINE_ALIGNED_FN void operator delete(void *ptr, std::align_val_t) noexcept {
+  cxx_delete_dispatch(ptr);
+}
+
+MESH_EXPORT CACHELINE_ALIGNED_FN void operator delete[](void *ptr, std::align_val_t) noexcept {
+  cxx_delete_dispatch(ptr);
+}
+
+MESH_EXPORT CACHELINE_ALIGNED_FN void operator delete(void *ptr, std::align_val_t, const std::nothrow_t &) noexcept {
+  cxx_delete_dispatch(ptr);
+}
+
+MESH_EXPORT CACHELINE_ALIGNED_FN void operator delete[](void *ptr, std::align_val_t, const std::nothrow_t &) noexcept {
+  cxx_delete_dispatch(ptr);
+}
+
+MESH_EXPORT CACHELINE_ALIGNED_FN void operator delete(void *ptr, size_t, std::align_val_t) noexcept {
+  cxx_delete_dispatch(ptr);
+}
+
+MESH_EXPORT CACHELINE_ALIGNED_FN void operator delete[](void *ptr, size_t, std::align_val_t) noexcept {
+  cxx_delete_dispatch(ptr);
+}
+#endif  // __cpp_aligned_new
+
 #endif  // !defined(__SUNPRO_CC) || __SUNPRO_CC > 0x420
 #endif  // NEW_INCLUDED
 
