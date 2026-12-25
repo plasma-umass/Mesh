@@ -157,6 +157,10 @@ public:
   // and large allocations (1); always 0 unless THP mode is on
   char *pageAlloc(Span &result, size_t pageCount, size_t pageAlignment = 1, int zone = 0);
 
+  // Whether pageAlloc is sure to find room for this request. pageAlloc aborts
+  // if there is none. Must be called with the arena lock held.
+  bool hasRoomFor(size_t pageCount, size_t pageAlignment, int zone) const;
+
   void free(void *ptr, size_t sz, internal::PageType type);
 
   inline void trackMiniHeap(const Span span, MiniHeapID id) {
@@ -965,6 +969,36 @@ void MeshableArena<PageSize>::expandArena(size_t minPagesAdded, int zone) {
   for (size_t r = expansion.offset / kRegionPages; r < _end / kRegionPages; r++)
     _regionZone[r] = static_cast<uint8_t>(zone);
   _clean[zone][expansion.spanClass()].push_back(expansion);
+}
+
+template <size_t PageSize>
+bool MeshableArena<PageSize>::hasRoomFor(size_t pageCount, size_t pageAlignment, int zone) const {
+  constexpr size_t maxPages = kArenaSize / PageSize;
+  if (pageCount >= maxPages || pageAlignment >= maxPages) {
+    return false;
+  }
+
+  // Mirrors reservePages: an aligned request may first take pageCount pages,
+  // find them misaligned, and then need a second, larger span.
+  const size_t alignedPages = pageAlignment > 1 ? pageCount + 2 * pageAlignment : 0;
+
+  // the pages expandArena would add
+  auto expansion = [](size_t pages) {
+    return (std::max(pages, kMinArenaExpansion) + kRegionPages - 1) / kRegionPages * kRegionPages;
+  };
+  const size_t expandedPages = expansion(pageCount) + (alignedPages > 0 ? expansion(alignedPages) : 0);
+  if (_end + expandedPages < maxPages) {
+    return true;
+  }
+
+  // The arena cannot grow enough, but a free span may be large enough.
+  const size_t needed = pageCount + alignedPages;
+  bool found = false;
+  auto check = [&](const Span &span) { found = found || span.length >= needed; };
+  zone = _thp ? zone : 0;
+  forEachFree(_dirty[zone], check);
+  forEachFree(_clean[zone], check);
+  return found;
 }
 
 template <size_t PageSize>
