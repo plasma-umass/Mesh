@@ -7,6 +7,7 @@
 #ifndef MESH_GLOBAL_HEAP_H
 #define MESH_GLOBAL_HEAP_H
 
+#include <cerrno>
 #include <algorithm>
 #include <array>
 #include <mutex>
@@ -230,12 +231,19 @@ public:
     // the pageCount calculation overflowed.  An allocation that big is impossible
     // to satisfy anyway, so just fail early.
     if (unlikely(pageCount == 0)) {
+      errno = ENOMEM;
       return nullptr;
     }
 
     // Lock ordering: large alloc lock -> arena lock
     lock_guard<mutex> lock(_largeAllocLock);
     lock_guard<mutex> arenaLock(_arenaLock);
+
+    // large allocations are in zone 1; see allocMiniheapLocked
+    if (unlikely(!Super::hasRoomFor(pageCount, pageAlignment, 1))) {
+      errno = ENOMEM;
+      return nullptr;
+    }
 
     const size_t pageSize = getPageSize();
     MiniHeapT *mh = allocMiniheapLocked(-1, pageCount, 1, pageCount * pageSize, pageAlignment);
