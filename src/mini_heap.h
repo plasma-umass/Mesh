@@ -94,6 +94,27 @@ public:
     }
   }
 
+  // Atomically move a Full, not-pending span to Attached, for a reclaim or
+  // before putting it on a list.  A concurrent trySetPendingFromFull then
+  // fails, so the span never reaches the pending list while it is attached or
+  // on another list.
+  inline bool tryClaimFromFull() {
+    constexpr uint32_t freelistMask = static_cast<uint32_t>(0x3) << FreelistIdShift;
+    constexpr uint32_t fullVal = static_cast<uint32_t>(list::Full) << FreelistIdShift;
+    constexpr uint32_t attachedVal = static_cast<uint32_t>(list::Attached) << FreelistIdShift;
+    constexpr uint32_t pendingBit = static_cast<uint32_t>(1) << PendingOffset;
+    uint32_t oldFlags = _flags.load(std::memory_order_relaxed);
+    while (true) {
+      if ((oldFlags & freelistMask) != fullVal || (oldFlags & pendingBit)) {
+        return false;
+      }
+      const uint32_t desired = (oldFlags & ~freelistMask) | attachedVal;
+      if (_flags.compare_exchange_weak(oldFlags, desired, std::memory_order_acq_rel, std::memory_order_relaxed)) {
+        return true;
+      }
+    }
+  }
+
   inline uint32_t maxCount() const {
     // XXX: does this assume little endian?
     // 0x7ff = 11 bits, supports values up to 2047 (we cap at 1024 for bitmap limit)
@@ -345,6 +366,10 @@ public:
     return _flags.trySetPendingFromFull();
   }
 
+  inline bool tryClaimFromFull() {
+    return _flags.tryClaimFromFull();
+  }
+
   inline bool isPending() const {
     return _flags.isPending();
   }
@@ -365,13 +390,22 @@ public:
     return _current.load(std::memory_order::memory_order_acquire);
   }
 
+  // Detaching keeps the last owner, negated: that thread may reclaim the
+  // span when it frees into it again (ThreadLocalHeap::free).
   inline void unsetAttached() {
     // mesh::debug("MiniHeap(%p:%5zu): current <- UNSET\n", this, objectSize());
-    _current.store(0, std::memory_order::memory_order_release);
+    const pid_t owner = current();
+    _current.store(owner > 0 ? -owner : owner, std::memory_order::memory_order_release);
   }
 
   inline bool isAttached() const {
-    return current() != 0;
+    return current() > 0;
+  }
+
+  // the thread this span was last attached to, if detached (else 0)
+  inline pid_t lastOwner() const {
+    const pid_t c = current();
+    return c < 0 ? -c : 0;
   }
 
   inline bool ATTRIBUTE_ALWAYS_INLINE isMeshed() const {

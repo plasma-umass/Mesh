@@ -85,6 +85,7 @@ public:
   // lock, so its duration is a pause for any thread that allocates or frees
   atomic_size_t meshPassCount;
   atomic_size_t meshPassesBackground;  // passes run by the background mesher
+  atomic_size_t mhReclaimed;           // spans re-attached by their last owner on free
   atomic_size_t meshPassTotalNs;
   atomic_size_t meshPassMaxNs;
   // meshable pairs skipped because a span's occupancy was still changing
@@ -384,6 +385,13 @@ public:
       list = &_partialFreelist[sizeClass];
     }
 
+    // A lock-free free can make a Full span pending at any time, including since
+    // the check above.  If it did, the drain will list the span; otherwise,
+    // claiming the span first keeps it off the pending list.
+    if (currFreelistId == list::Full && !mh->tryClaimFromFull()) {
+      return false;
+    }
+
     list->first.add(currFreelist, newListId, list::Head, mh);
     list->second++;
 
@@ -395,6 +403,42 @@ public:
     mh->unsetAttached();
     const auto inUse = mh->inUseCount();
     postFreeLocked(mh, sizeClass, inUse);
+  }
+
+  // A thread frees into a span it owned until the span filled: re-attach it,
+  // so this and later frees by the owner take the local fast path.  False
+  // if anything changed since the unlocked check (attached elsewhere,
+  // meshed, or ptr now maps elsewhere); then the caller frees normally.
+  bool reclaimForFree(MiniHeapT *mh, const void *ptr, pid_t me) {
+    const int sizeClass = mh->sizeClass();
+    if (sizeClass < 0 || sizeClass >= kNumBins) {
+      return false;
+    }
+    lock_guard<mutex> lock(_miniheapLocks[sizeClass]);
+    drainPendingPartialLocked(sizeClass);
+    // A span on the partial list is attached as refills do.  A Full span is on
+    // no list; it is claimed with one atomic Full->Attached transition, so a
+    // concurrent lock-free free (tryPushPendingPartial) can't also push it on
+    // the pending list.  Pending spans were just drained above.
+    if (miniheapFor(ptr) != mh || mh->lastOwner() != me || mh->isMeshed() || mh->hasMeshed() ||
+        mh->isLargeAlloc() || mh->sizeClass() != sizeClass || mh->isPending()) {
+      return false;
+    }
+    if (mh->freelistId() == list::Partial) {
+      mh->setAttached(me, &_partialFreelist[sizeClass].first);
+      d_assert(_partialFreelist[sizeClass].second > 0);
+      _partialFreelist[sizeClass].second--;
+    } else if (mh->freelistId() == list::Full) {
+      // not on any list; claim it atomically against a concurrent pending push
+      if (!mh->tryClaimFromFull()) {
+        return false;
+      }
+      mh->setAttached(me, nullptr);
+    } else {
+      return false;
+    }
+    _stats.mhReclaimed++;
+    return true;
   }
 
   template <uint32_t Size>
