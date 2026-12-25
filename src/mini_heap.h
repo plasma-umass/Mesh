@@ -94,9 +94,10 @@ public:
     }
   }
 
-  // Atomically move a Full, not-pending span to Attached (a reclaim).  A
-  // concurrent trySetPendingFromFull then fails, so the span never reaches the
-  // pending list while attached.
+  // Atomically move a Full, not-pending span to Attached, for a reclaim or
+  // before putting it on a list.  A concurrent trySetPendingFromFull then
+  // fails, so the span never reaches the pending list while it is attached or
+  // on another list.
   inline bool tryClaimFromFull() {
     constexpr uint32_t freelistMask = static_cast<uint32_t>(0x3) << FreelistIdShift;
     constexpr uint32_t fullVal = static_cast<uint32_t>(list::Full) << FreelistIdShift;

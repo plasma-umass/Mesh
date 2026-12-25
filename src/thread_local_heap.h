@@ -204,7 +204,7 @@ public:
       return;
     }
 
-    // a span we owned until it filled: take it back (MESH_RECLAIM=0 disables)
+    // a span we owned until it filled: take it back
     if (mh && kReclaimOnFree && mh->current() == -_current && !mh->hasMeshed()) {
       ShuffleVectorT &shuffleVector = _shuffleVector[mh->sizeClass()];
       if (shuffleVector.canAdopt() && _global->reclaimForFree(mh, ptr, _current)) {

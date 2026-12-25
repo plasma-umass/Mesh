@@ -38,7 +38,8 @@ inline pid_t gettid(void) {
 inline pid_t gettid(void) {
   uint64_t tid;
   pthread_threadid_np(NULL, &tid);
-  return static_cast<uint32_t>(tid);
+  // must be positive: MiniHeap negates it to mark a detached span's last owner
+  return static_cast<pid_t>(tid & 0x7fffffff);
 }
 #endif
 

@@ -385,6 +385,13 @@ public:
       list = &_partialFreelist[sizeClass];
     }
 
+    // A lock-free free can make a Full span pending at any time, including since
+    // the check above.  If it did, the drain will list the span; otherwise,
+    // claiming the span first keeps it off the pending list.
+    if (currFreelistId == list::Full && !mh->tryClaimFromFull()) {
+      return false;
+    }
+
     list->first.add(currFreelist, newListId, list::Head, mh);
     list->second++;
 
