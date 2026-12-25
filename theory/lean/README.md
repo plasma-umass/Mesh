@@ -114,7 +114,9 @@ Still open:
 | `SplitMesher.lean` | §5.3 (algorithm, good matches, core-only pieces) |
 | `Prob/Bounds.lean`, `Prob/Lemma53.lean` | §5.3 in expectation (Mathlib) |
 | `Prob/Hetero.lean`, `Prob/Lipschitz.lean`, `Occupancy.lean` | extensions above |
+| `Reclaim.lean` | reclaim-on-free: a span is never attached and pending at once (core only); see `theory/tla` |
 | `Star.lean`, `StringModel.lean`, `Prob/StringLemma53.lean` | the string model |
 
 General theorems use only `propext`, `Classical.choice` and `Quot.sound`. The
-exhaustive checks (`native_decide`) also trust the compiler.
+exhaustive checks (`native_decide`), and the bit-level theorems in `Reclaim.lean`
+(`bv_decide`), also trust the compiler.
