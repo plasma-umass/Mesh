@@ -1,7 +1,6 @@
 // -*- mode: c++; c-basic-offset: 2; indent-tabs-mode: nil -*-
 // Copyright 2017 University of Massachusetts, Amherst
 
-#include <errno.h>
 #include <stdalign.h>
 #include <cstdint>
 #include <cstdlib>
@@ -71,44 +70,6 @@ TEST(Alignment, NonOverlapping) {
     TestNonOverlapping<4096>();
   } else {
     TestNonOverlapping<16384>();
-  }
-}
-
-template <size_t PageSize>
-void TestTooLarge() {
-  auto heap = ThreadLocalHeap<PageSize>::GetHeap();
-
-  const size_t sizes[] = {kArenaSize - PageSize, kArenaSize, 2 * kArenaSize, SIZE_MAX / 2, SIZE_MAX - PageSize, SIZE_MAX};
-  for (size_t size : sizes) {
-    errno = 0;
-    ASSERT_EQ(heap->malloc(size), nullptr) << size;
-    ASSERT_EQ(errno, ENOMEM) << size;
-    ASSERT_EQ(heap->memalign(2 * PageSize, size), nullptr) << size;
-  }
-  ASSERT_EQ(heap->memalign(SIZE_MAX / 2 + 1, 1), nullptr);
-
-  // Too large for what is left of the arena, though not for the arena.
-  void *big = heap->malloc(kArenaSize / 8 * 5);
-  ASSERT_NE(big, nullptr);
-  ASSERT_EQ(heap->malloc(kArenaSize / 8 * 5), nullptr);
-
-  // Freeing makes room again, and the heap still works.
-  heap->free(big);
-  big = heap->malloc(kArenaSize / 8 * 5);
-  ASSERT_NE(big, nullptr);
-  heap->free(big);
-
-  void *ptr = heap->malloc(100000);
-  ASSERT_NE(ptr, nullptr);
-  memset(ptr, 1, 100000);
-  heap->free(ptr);
-}
-
-TEST(Alignment, TooLarge) {
-  if (getPageSize() == 4096) {
-    TestTooLarge<4096>();
-  } else {
-    TestTooLarge<16384>();
   }
 }
 

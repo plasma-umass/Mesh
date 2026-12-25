@@ -11,6 +11,7 @@
 // 4 GiB placeholder span to push later spans above the 4 GiB mark.  The
 // placeholder is never touched, so it costs address space but almost no RSS.
 
+#include <errno.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,6 +21,7 @@
 #include "internal.h"
 #include "meshing.h"
 #include "runtime.h"
+#include "thread_local_heap.h"
 
 using namespace mesh;
 
@@ -134,5 +136,47 @@ TEST(HighOffsetMeshTest, MeshAndResetAbove4GiB) {
     highOffsetMeshImpl<4096>();
   } else {
     highOffsetMeshImpl<16384>();
+  }
+}
+
+template <size_t PageSize>
+static void tooLargeImpl() {
+  auto heap = ThreadLocalHeap<PageSize>::GetHeap();
+
+  const size_t sizes[] = {kArenaSize - PageSize, kArenaSize, 2 * kArenaSize, SIZE_MAX / 2, SIZE_MAX - PageSize, SIZE_MAX};
+  for (size_t size : sizes) {
+    errno = 0;
+    ASSERT_EQ(heap->malloc(size), nullptr) << size;
+    ASSERT_EQ(errno, ENOMEM) << size;
+    ASSERT_EQ(heap->memalign(2 * PageSize, size), nullptr) << size;
+  }
+  ASSERT_EQ(heap->memalign(SIZE_MAX / 2 + 1, 1), nullptr);
+
+  // Too large for what is left of the arena, though not for the arena.
+  void *big = heap->malloc(kArenaSize / 8 * 5);
+  ASSERT_NE(big, nullptr);
+  ASSERT_EQ(heap->malloc(kArenaSize / 8 * 5), nullptr);
+
+  // Freeing makes room again, and the heap still works.
+  heap->free(big);
+  big = heap->malloc(kArenaSize / 8 * 5);
+  ASSERT_NE(big, nullptr);
+  heap->free(big);
+
+  void *ptr = heap->malloc(100000);
+  ASSERT_NE(ptr, nullptr);
+  memset(ptr, 1, 100000);
+  heap->free(ptr);
+}
+
+// Requests that do not fit in the arena return NULL.  This is here because it
+// extends the arena to 40 GiB, and it stays that long: in //src:unit-tests,
+// that made every later test that scavenges or meshes much slower.  It comes
+// last because the test above needs an unused heap.
+TEST(LargeRequestTest, TooLarge) {
+  if (getPageSize() == 4096) {
+    tooLargeImpl<4096>();
+  } else {
+    tooLargeImpl<16384>();
   }
 }
